@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import hmac
 from collections.abc import Mapping
 from typing import Any
 
@@ -75,7 +76,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     if not isinstance(headers, Mapping):
         return {"statusCode": 400, "body": "Invalid headers"}
     supplied_secret = _header(headers, "X-Telegram-Bot-Api-Secret-Token")
-    if supplied_secret is None or supplied_secret != expected_secret:
+    if supplied_secret is None or not hmac.compare_digest(supplied_secret, expected_secret):
         return {"statusCode": 403, "body": "Forbidden"}
 
     try:
