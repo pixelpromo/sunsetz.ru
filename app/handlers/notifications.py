@@ -1,29 +1,94 @@
 from aiogram import F, Router
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
 
-from app.database.models import NotificationSetting
+from app.database.models import NotificationJob, NotificationSetting
 from app.database.session import SessionFactory
 from app.localization.catalog import normalize_language
 from app.services.user_service import get_or_create_user
 
 router = Router(name="notifications")
+OFFSETS = (5, 10, 15, 20, 30, 45, 60)
+
+
+def reminder_keyboard(settings: list[NotificationSetting]) -> InlineKeyboardMarkup:
+    by_type = {item.event_type: item for item in settings}
+    rows = []
+    for event_type, label in (("sunrise", "🌅 Рассвет"), ("sunset", "🌇 Закат")):
+        item = by_type.get(event_type)
+        if item is None:
+            continue
+        state = "ВКЛ" if item.enabled else "ВЫКЛ"
+        rows.append([InlineKeyboardButton(
+            text=f"{label}: {state} · {item.offset_minutes} мин.",
+            callback_data=f"reminder:toggle:{event_type}",
+        )])
+        rows.append([
+            InlineKeyboardButton(text=f"{offset} мин.", callback_data=f"reminder:offset:{event_type}:{offset}")
+            for offset in OFFSETS
+        ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def render_settings(message: Message, telegram_id: int, language: str) -> None:
+    async with SessionFactory() as session:
+        async with session.begin():
+            user = await get_or_create_user(session, telegram_id, language)
+            settings = (await session.scalars(
+                select(NotificationSetting).where(NotificationSetting.user_id == user.id)
+            )).all()
+    title = "Настрой независимые напоминания о рассвете и закате:" if language == "ru" else "Configure independent sunrise and sunset reminders:"
+    await message.answer(title, reply_markup=reminder_keyboard(settings))
 
 
 @router.message(F.text.in_({"🔔 Уведомления", "🔔 Reminders"}))
 async def show_reminders(message: Message) -> None:
-    if not message.from_user:
+    if message.from_user:
+        await render_settings(
+            message, message.from_user.id,
+            normalize_language(message.from_user.language_code),
+        )
+
+
+@router.callback_query(F.data.startswith("reminder:"))
+async def update_reminder(callback: CallbackQuery) -> None:
+    if not callback.from_user or not callback.data:
         return
-    lang = normalize_language(message.from_user.language_code)
+    parts = callback.data.split(":")
+    action, event_type = parts[1], parts[2]
     async with SessionFactory() as session:
         async with session.begin():
-            user = await get_or_create_user(session, message.from_user.id, lang)
-            settings = (await session.scalars(
-                select(NotificationSetting).where(NotificationSetting.user_id == user.id)
-            )).all()
-            lines = ["Настройки напоминаний:"]
-            for item in settings:
-                label = "Рассвет" if item.event_type == "sunrise" else "Закат"
-                state = "включено" if item.enabled else "выключено"
-                lines.append(f"{label}: {state}, за {item.offset_minutes} мин.")
-    await message.answer("\n".join(lines))
+            user = await get_or_create_user(
+                session, callback.from_user.id,
+                normalize_language(callback.from_user.language_code),
+            )
+            setting = await session.scalar(select(NotificationSetting).where(
+                NotificationSetting.user_id == user.id,
+                NotificationSetting.event_type == event_type,
+            ))
+            if setting is None:
+                await callback.answer("Настройка не найдена.", show_alert=True)
+                return
+            if action == "toggle":
+                setting.enabled = not setting.enabled
+            elif action == "offset" and len(parts) == 4:
+                offset = int(parts[3])
+                if not 1 <= offset <= 180:
+                    await callback.answer("Недопустимый интервал.", show_alert=True)
+                    return
+                setting.offset_minutes = offset
+            await session.execute(
+                NotificationJob.__table__.update()
+                .where(
+                    NotificationJob.user_id == user.id,
+                    NotificationJob.event_type == event_type,
+                    NotificationJob.status == "pending",
+                )
+                .values(status="cancelled")
+            )
+    await callback.answer("Настройки сохранены")
+    if callback.message:
+        await render_settings(
+            callback.message, callback.from_user.id,
+            normalize_language(callback.from_user.language_code),
+        )
