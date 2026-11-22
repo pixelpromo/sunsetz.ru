@@ -29,7 +29,7 @@ Run Catch The Sun without a permanently running process or a managed PostgreSQL/
 - Runtime: Python 3.12, after confirming the currently supported Yandex Cloud runtime.
 - Telegram HTTP entry point: `app.serverless.webhook.handler`.\n- Timer entry point: `app.scheduler.worker.timer_handler`.
 - Dependencies: install from the root `requirements.txt`.
-- Environment variables: `BOT_TOKEN`, `WEBHOOK_SECRET`, `YDB_ENDPOINT`, and `YDB_DATABASE`. Set these in function environment/secret configuration; never commit tokens.
+- Environment variables: `BOT_TOKEN`, `WEBHOOK_SECRET`, `YDB_ENDPOINT`, `YDB_DATABASE`, and `YDB_METADATA_CREDENTIALS=1`. Set these in function environment/secret configuration; never commit tokens. Attach a service account to both functions and grant it the `ydb.editor` role on the database (or its containing folder). The YDB SDK uses metadata credentials inside Cloud Functions.
 - Set Telegram webhook with the same secret token configured as `WEBHOOK_SECRET`. Do not send the token in chat or commit it.
 - Apply every statement in `docs/ydb-schema.sql` before enabling either function.\n- Configure a timer trigger for the timer function (start with a 1-minute interval and monitor duration).\n- Configure Telegram webhook only after a live YDB connectivity check and end-to-end test. Rotate any bot token previously exposed in chat before deployment.
 
