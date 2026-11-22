@@ -16,24 +16,23 @@ jobs:
     steps:
       - name: Check out branch
         uses: actions/checkout@v4
-      - name: Create source ZIP (Yandex installs requirements.txt during build)
+      - name: Prepare source directory (artifact ZIP itself is deployable)
         run: |
           mkdir -p build/source
           cp -R app build/source/app
           cp requirements.txt build/source/requirements.txt
-          cd build/source
-          zip -qr ../../catchthesun-source.zip .
-          cd ../..
-          ls -lh catchthesun-source.zip
+          test -f build/source/app/__init__.py
           test -f build/source/app/serverless/webhook.py
           test -f build/source/app/scheduler/worker.py
           test -f build/source/requirements.txt
-          SIZE=$(stat -c%s catchthesun-source.zip)
+          echo "Deployment archive root:"
+          find build/source -maxdepth 2 -type f | sort | head -40
+          SIZE=$(du -sb build/source | cut -f1)
           test "$SIZE" -lt 4194304
-      - name: Upload source ZIP
+      - name: Upload deployable source directory
         uses: actions/upload-artifact@v4
         with:
           name: catchthesun-source-python312
-          path: catchthesun-source.zip
+          path: build/source/**
           if-no-files-found: error
           retention-days: 7
