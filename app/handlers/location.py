@@ -1,6 +1,8 @@
 from aiogram import F, Router
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from sqlalchemy import or_, select
 
+from app.database.models import City
 from app.database.session import SessionFactory
 from app.localization.catalog import normalize_language
 from app.keyboards.main_menu import main_menu
@@ -37,7 +39,76 @@ async def receive_gps(message: Message) -> None:
 
 @router.message(F.text.in_({"Ввести город", "Enter city"}))
 async def ask_city(message: Message) -> None:
+    await message.answer("Напиши название города. Например: Хоста или Tallinn.")
+
+
+@router.message(F.text)
+async def search_city(message: Message) -> None:
+    if not message.from_user or not message.text:
+        return
+    if message.text.startswith("/") or message.text in {
+        "📍 Место", "📍 Location", "🌅 Сегодня", "🌇 Завтра",
+        "🌅 Today", "🌇 Tomorrow", "🔔 Уведомления", "🔔 Reminders",
+        "⚙️ Настройки", "⚙️ Settings", "Ввести город", "Enter city",
+        "Отмена", "Cancel",
+    }:
+        return
+    term = message.text.strip()
+    if len(term) < 2:
+        await message.answer("Введи хотя бы 2 символа.")
+        return
+    async with SessionFactory() as session:
+        cities = (await session.scalars(
+            select(City).where(
+                or_(
+                    City.name.ilike(f"%{term}%"),
+                    City.ascii_name.ilike(f"%{term}%"),
+                    City.alternate_names.ilike(f"%{term}%"),
+                )
+            ).limit(8)
+        )).all()
+    if not cities:
+        await message.answer("Город не найден. Попробуй другое написание или отправь геолокацию.")
+        return
+    buttons = []
+    for city in cities:
+        label = f"{city.name}, {city.country_code}"
+        if city.admin1:
+            label += f" · {city.admin1}"
+        buttons.append([
+            InlineKeyboardButton(text=label[:64], callback_data=f"city:{city.geoname_id}")
+        ])
     await message.answer(
-        "Поиск по справочнику городов будет доступен после загрузки GeoNames. "
-        "Пока можно отправить геолокацию кнопкой ниже."
+        "Выбери подходящее место:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
     )
+
+
+@router.callback_query(F.data.startswith("city:"))
+async def select_city(callback: CallbackQuery) -> None:
+    if not callback.from_user or not callback.data:
+        return
+    geoname_id = int(callback.data.split(":", maxsplit=1)[1])
+    async with SessionFactory() as session:
+        async with session.begin():
+            city = await session.get(City, geoname_id)
+            if city is None:
+                await callback.answer("Город больше недоступен.", show_alert=True)
+                return
+            user = await get_or_create_user(
+                session, callback.from_user.id,
+                normalize_language(callback.from_user.language_code),
+            )
+            await set_primary_location(
+                session, user, name=city.name, latitude=city.latitude,
+                longitude=city.longitude, timezone=city.timezone,
+                source="geonames", country_code=city.country_code,
+            )
+            label = f"{city.name}, {city.country_code}"
+            timezone = city.timezone
+    await callback.answer("Место сохранено")
+    if callback.message:
+        await callback.message.answer(
+            f"📍 <b>{label}</b>\nЧасовой пояс: {timezone}",
+            reply_markup=main_menu(normalize_language(callback.from_user.language_code)),
+        )
