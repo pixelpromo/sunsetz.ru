@@ -4,27 +4,32 @@ from sqlalchemy import select
 
 from app.database.models import NotificationJob, NotificationSetting
 from app.database.session import SessionFactory
+from app.keyboards.main_menu import LABELS
 from app.localization.catalog import normalize_language
 from app.services.user_service import get_or_create_user
 
 router = Router(name="notifications")
 OFFSETS = (5, 10, 15, 20, 30, 45, 60)
+REMINDER_BUTTONS = {labels[3] for labels in LABELS.values()}
 
 
 def reminder_keyboard(settings: list[NotificationSetting]) -> InlineKeyboardMarkup:
     by_type = {item.event_type: item for item in settings}
     rows = []
-    for event_type, label in (("sunrise", "🌅 Рассвет"), ("sunset", "🌇 Закат")):
+    for event_type, label in (("sunrise", "🌅 Sunrise"), ("sunset", "🌇 Sunset")):
         item = by_type.get(event_type)
         if item is None:
             continue
-        state = "ВКЛ" if item.enabled else "ВЫКЛ"
+        state = "ON" if item.enabled else "OFF"
         rows.append([InlineKeyboardButton(
-            text=f"{label}: {state} · {item.offset_minutes} мин.",
+            text=f"{label}: {state} · {item.offset_minutes} min",
             callback_data=f"reminder:toggle:{event_type}",
         )])
         rows.append([
-            InlineKeyboardButton(text=f"{offset} мин.", callback_data=f"reminder:offset:{event_type}:{offset}")
+            InlineKeyboardButton(
+                text=f"{offset} min",
+                callback_data=f"reminder:offset:{event_type}:{offset}",
+            )
             for offset in OFFSETS
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -37,11 +42,14 @@ async def render_settings(message: Message, telegram_id: int, language: str) -> 
             settings = (await session.scalars(
                 select(NotificationSetting).where(NotificationSetting.user_id == user.id)
             )).all()
-    title = "Настрой независимые напоминания о рассвете и закате:" if language == "ru" else "Configure independent sunrise and sunset reminders:"
-    await message.answer(title, reply_markup=reminder_keyboard(settings))
+    await message.answer(
+        "Настрой напоминания о рассвете и закате:" if language == "ru"
+        else "Configure sunrise and sunset reminders:",
+        reply_markup=reminder_keyboard(settings),
+    )
 
 
-@router.message(F.text.in_({"🔔 Уведомления", "🔔 Reminders"}))
+@router.message(F.text.in_(REMINDER_BUTTONS))
 async def show_reminders(message: Message) -> None:
     if message.from_user:
         await render_settings(
@@ -67,14 +75,14 @@ async def update_reminder(callback: CallbackQuery) -> None:
                 NotificationSetting.event_type == event_type,
             ))
             if setting is None:
-                await callback.answer("Настройка не найдена.", show_alert=True)
+                await callback.answer("Setting not found.", show_alert=True)
                 return
             if action == "toggle":
                 setting.enabled = not setting.enabled
             elif action == "offset" and len(parts) == 4:
                 offset = int(parts[3])
                 if not 1 <= offset <= 180:
-                    await callback.answer("Недопустимый интервал.", show_alert=True)
+                    await callback.answer("Invalid reminder interval.", show_alert=True)
                     return
                 setting.offset_minutes = offset
             await session.execute(
@@ -86,9 +94,10 @@ async def update_reminder(callback: CallbackQuery) -> None:
                 )
                 .values(status="cancelled")
             )
-    await callback.answer("Настройки сохранены")
+    await callback.answer("Saved")
     if callback.message:
-        await render_settings(
-            callback.message, callback.from_user.id,
-            normalize_language(callback.from_user.language_code),
+        await callback.bot.send_message(
+            callback.message.chat.id,
+            "Настройки сохранены." if normalize_language(callback.from_user.language_code) == "ru"
+            else "Reminder settings saved.",
         )
