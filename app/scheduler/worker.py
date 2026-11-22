@@ -1,6 +1,7 @@
-"""Database-backed reminder planner and dispatcher."""
+"""Timer-triggered reminder planning and delivery using YDB."""
 import asyncio
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -8,11 +9,11 @@ from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
-from sqlalchemy import or_, select
 
 from app.config.settings import get_settings
-from app.database.models import Location, NotificationJob, User
-from app.database.session import SessionFactory, init_database
+from app.database.repository import (
+    claim_due_jobs, finish_reminder_job, set_user_inactive,
+)
 from app.scheduler.planner import plan_upcoming_notifications
 
 logger = logging.getLogger(__name__)
@@ -46,100 +47,97 @@ def reminder_text(language: str, event_type: str, event_time: str, place: str) -
     )
 
 
-async def dispatch_due_jobs(bot: Bot) -> int:
-    now = datetime.now(timezone.utc)
-    stale_lock = now - timedelta(minutes=5)
-    async with SessionFactory() as session:
-        async with session.begin():
-            jobs = (await session.scalars(
-                select(NotificationJob)
-                .where(
-                    NotificationJob.scheduled_at <= now,
-                    or_(
-                        NotificationJob.status == "pending",
-                        (NotificationJob.status == "processing")
-                        & (NotificationJob.locked_at < stale_lock),
-                    ),
-                )
-                .order_by(NotificationJob.scheduled_at)
-                .limit(25)
-                .with_for_update(skip_locked=True)
-            )).all()
-            job_ids = [job.id for job in jobs]
-            for job in jobs:
-                job.status = "processing"
-                job.locked_at = now
+async def dispatch_due_jobs(bot: Bot, *, limit: int = 25) -> int:
+    """Claim and deliver one bounded batch.
 
+    Telegram send + YDB commit cannot be atomic: a crash after Telegram accepts
+    a message but before the sent status is stored can cause one duplicate on
+    lock expiry. Retries are bounded to five attempts.
+    """
+    jobs = await claim_due_jobs(limit=limit, lock_token=uuid.uuid4().hex)
     sent = 0
-    for job_id in job_ids:
-        async with SessionFactory() as session:
-            job = await session.get(NotificationJob, job_id)
-            if job is None:
-                continue
-            user = await session.get(User, job.user_id)
-            if user is None or not user.is_active or job.event_at <= now:
-                job.status = "cancelled"
-                await session.commit()
-                continue
-            location = await session.get(Location, job.location_id)
-            if location is None:
-                job.status = "cancelled"
-                await session.commit()
-                continue
-            event_time = job.event_at.astimezone(ZoneInfo(location.timezone)).strftime("%H:%M")
-            text = reminder_text(user.language, job.event_type, event_time, location.name)
-            try:
-                await bot.send_message(user.telegram_id, text)
-                job.status = "sent"
-                job.sent_at = datetime.now(timezone.utc)
-                job.locked_at = None
-                sent += 1
-            except TelegramForbiddenError:
-                user.is_active = False
-                job.status = "failed"
-                job.last_error = "Bot blocked by user"
-                job.locked_at = None
-            except TelegramAPIError as exc:
-                job.attempts += 1
-                job.last_error = str(exc)[:1000]
-                job.locked_at = None
-                if job.attempts >= 5:
-                    job.status = "failed"
-                else:
-                    job.status = "pending"
-                    job.scheduled_at = datetime.now(timezone.utc) + timedelta(
-                        minutes=min(60, 2 ** job.attempts)
-                    )
-            await session.commit()
+    for job in jobs:
+        now = datetime.now(timezone.utc)
+        if job.event_at <= now:
+            await finish_reminder_job(job.job_id, status="cancelled", attempts=job.attempts)
+            continue
+        event_time = job.event_at.astimezone(ZoneInfo(job.timezone)).strftime("%H:%M")
+        message = reminder_text("ru", job.event_type, event_time, job.location_name)
+        try:
+            await bot.send_message(job.telegram_id, message)
+        except TelegramForbiddenError:
+            await set_user_inactive(job.telegram_id)
+            await finish_reminder_job(
+                job.job_id, status="failed", attempts=job.attempts,
+                last_error="Bot blocked by user",
+            )
+        except TelegramAPIError as exc:
+            attempts = job.attempts + 1
+            if attempts >= 5:
+                await finish_reminder_job(
+                    job.job_id, status="failed", attempts=attempts,
+                    last_error=str(exc)[:1000],
+                )
+            else:
+                retry_at = datetime.now(timezone.utc) + timedelta(
+                    minutes=min(60, 2 ** attempts)
+                )
+                await finish_reminder_job(
+                    job.job_id, status="pending", attempts=attempts,
+                    last_error=str(exc)[:1000], scheduled_at=retry_at,
+                )
+        except Exception as exc:
+            attempts = job.attempts + 1
+            retry_at = datetime.now(timezone.utc) + timedelta(minutes=min(60, 2 ** attempts))
+            await finish_reminder_job(
+                job.job_id, status="pending" if attempts < 5 else "failed",
+                attempts=attempts, last_error=str(exc)[:1000],
+                scheduled_at=retry_at,
+            )
+            logger.exception("Unexpected reminder delivery error for job %s", job.job_id)
+        else:
+            await finish_reminder_job(
+                job.job_id, status="sent", attempts=job.attempts,
+                sent_at=datetime.now(timezone.utc),
+            )
+            sent += 1
     return sent
 
 
-async def main() -> None:
+async def timer_handler(event: dict, context) -> dict:
+    """Yandex Cloud Timer trigger entry point; bounded work per invocation."""
+    del event, context
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
-    await init_database()
+    planned = await plan_upcoming_notifications()
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    last_plan = datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        delivered = await dispatch_due_jobs(bot, limit=25)
+    finally:
+        await bot.session.close()
+    logger.info("Timer invocation planned=%s delivered=%s", planned, delivered)
+    return {"statusCode": 200, "body": f"planned={planned}; delivered={delivered}"}
+
+
+async def main() -> None:
+    """Legacy local polling worker retained for development only."""
+    settings = get_settings()
+    logging.basicConfig(level=settings.log_level)
+    bot = Bot(
+        token=settings.bot_token.get_secret_value(),
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
     try:
         while True:
-            now = datetime.now(timezone.utc)
-            if now - last_plan >= timedelta(minutes=10):
-                try:
-                    count = await plan_upcoming_notifications()
-                    logger.info("Planned %s notification jobs", count)
-                    last_plan = now
-                except Exception:
-                    logger.exception("Notification planning failed")
             try:
-                count = await dispatch_due_jobs(bot)
-                if count:
-                    logger.info("Sent %s notifications", count)
+                await plan_upcoming_notifications()
+                await dispatch_due_jobs(bot)
             except Exception:
-                logger.exception("Notification dispatch failed")
-            await asyncio.sleep(5)
+                logger.exception("Reminder timer cycle failed")
+            await asyncio.sleep(60)
     finally:
         await bot.session.close()
 
