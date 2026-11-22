@@ -62,7 +62,7 @@ async def dispatch_due_jobs(bot: Bot, *, limit: int = 25) -> int:
             await finish_reminder_job(job.job_id, status="cancelled", attempts=job.attempts)
             continue
         event_time = job.event_at.astimezone(ZoneInfo(job.timezone)).strftime("%H:%M")
-        message = reminder_text("ru", job.event_type, event_time, job.location_name)
+        message = reminder_text(job.language, job.event_type, event_time, job.location_name)
         try:
             await bot.send_message(job.telegram_id, message)
         except TelegramForbiddenError:
