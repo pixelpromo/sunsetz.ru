@@ -6,7 +6,6 @@ from app.database.models import City
 from app.database.session import SessionFactory
 from app.localization.catalog import normalize_language
 from app.keyboards.location import CITY_LABELS
-from app.keyboards.main_menu import LABELS
 from app.keyboards.main_menu import main_menu
 from app.services.location_service import timezone_for_coordinates
 from app.services.user_service import get_or_create_user, set_primary_location
@@ -34,12 +33,16 @@ async def receive_gps(message: Message) -> None:
                 timezone=timezone, source="gps",
             )
     await message.answer(
-        f"Место сохранено: <b>{name}</b>\nЧасовой пояс: {timezone}",
+        f"Место сохранено: <b>{name}</b>
+Часовой пояс: {timezone}",
         reply_markup=main_menu(lang),
     )
 
 
-CITY_BUTTONS = {labels[0] for labels in CITY_LABELS.values()}\nMENU_BUTTONS = {label for labels in LABELS.values() for label in labels}\n\n\n@router.message(F.text.in_(CITY_BUTTONS))
+CITY_BUTTONS = {labels[0] for labels in CITY_LABELS.values()}
+
+
+@router.message(F.text.in_(CITY_BUTTONS))
 async def ask_city(message: Message) -> None:
     await message.answer("Напиши название города. Например: Хоста или Tallinn.")
 
@@ -111,6 +114,7 @@ async def select_city(callback: CallbackQuery) -> None:
     await callback.answer("Место сохранено")
     if callback.message:
         await callback.message.answer(
-            f"📍 <b>{label}</b>\nЧасовой пояс: {timezone}",
+            f"📍 <b>{label}</b>
+Часовой пояс: {timezone}",
             reply_markup=main_menu(normalize_language(callback.from_user.language_code)),
         )
