@@ -1,0 +1,42 @@
+name: Build Yandex Cloud Functions package
+
+on:
+  push:
+    branches: [feat/yandex-serverless]
+    paths:
+      - "app/**"
+      - "requirements.txt"
+      - ".github/workflows/build-yandex-package.yml"
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime dependencies into package root
+        run: |
+          python -m pip install --upgrade pip
+          mkdir -p build/package
+          python -m pip install --no-compile --no-cache-dir -r requirements.txt -t build/package
+          cp -R app build/package/app
+      - name: Create function ZIP with correct root layout
+        run: |
+          cd build/package
+          zip -qr ../../catchthesun-function.zip .
+          cd ../..
+          unzip -l catchthesun-function.zip | head -40
+          test -f build/package/app/serverless/webhook.py
+          test -f build/package/app/scheduler/worker.py
+      - name: Upload ready-to-deploy ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: catchthesun-python312-function
+          path: catchthesun-function.zip
+          if-no-files-found: error
+          retention-days: 7
