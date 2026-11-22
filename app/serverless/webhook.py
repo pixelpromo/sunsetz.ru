@@ -173,10 +173,16 @@ async def _probe_telegram_transport() -> str:
 
 
 async def _check_telegram() -> None:
-    transport_result = await _probe_telegram_transport()
-    logger.info("Telegram transport probe: %s", transport_result)
     settings = get_settings()
-    session = AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
+    if settings.bot_api_proxy:
+        logger.info("Telegram connectivity check is using configured BOT_API_PROXY")
+    else:
+        transport_result = await _probe_telegram_transport()
+        logger.info("Telegram transport probe: %s", transport_result)
+    session = AiohttpSession(
+        timeout=TELEGRAM_HTTP_TIMEOUT,
+        proxy=settings.bot_api_proxy or None,
+    )
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
         session=session,
@@ -198,7 +204,10 @@ async def _process_update(payload: dict[str, Any]) -> None:
     from app.handlers.start import router as start_router
 
     settings = get_settings()
-    session = AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
+    session = AiohttpSession(
+        timeout=TELEGRAM_HTTP_TIMEOUT,
+        proxy=settings.bot_api_proxy or None,
+    )
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
         session=session,
