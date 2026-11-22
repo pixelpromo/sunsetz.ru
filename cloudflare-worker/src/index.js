@@ -200,7 +200,7 @@ async function runReminders(env) {
         const eventIso = sun[eventType];
         const dueAt = new Date(new Date(eventIso).getTime() - user.reminder_minutes * 60000);
         const age = now.getTime() - dueAt.getTime();
-        if (age < 0 || age >= 120000) continue;
+        if (age < 0 || age >= 300000) continue;
         const key = `${user.telegram_id}:${date}:${eventType}`;
         const claimed = await env.DB.prepare("INSERT OR IGNORE INTO sent_reminders (reminder_key, sent_at) VALUES (?, ?)")
           .bind(key, now.toISOString()).run();
