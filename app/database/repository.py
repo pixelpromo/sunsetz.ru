@@ -411,3 +411,60 @@ async def set_user_inactive(telegram_id: int) -> None:
             """,
             {"$telegram_id": telegram_id},
         )
+
+
+@dataclass(frozen=True)
+class CityRecord:
+    geoname_id: int
+    name: str
+    country_code: str
+    admin1: str
+    latitude: float
+    longitude: float
+    timezone: str
+
+
+async def cache_city(city: CityRecord) -> None:
+    async with ydb_pool() as pool:
+        await execute(
+            pool,
+            """
+            DECLARE $geoname_id AS Int64;
+            DECLARE $name AS Utf8;
+            DECLARE $country_code AS Utf8;
+            DECLARE $admin1 AS Utf8;
+            DECLARE $latitude AS Double;
+            DECLARE $longitude AS Double;
+            DECLARE $timezone AS Utf8;
+            UPSERT INTO city_lookup
+                (geoname_id, name, country_code, admin1, latitude, longitude, timezone)
+            VALUES
+                ($geoname_id, $name, $country_code, $admin1, $latitude, $longitude, $timezone);
+            """,
+            {"$geoname_id": city.geoname_id, "$name": city.name,
+             "$country_code": city.country_code, "$admin1": city.admin1,
+             "$latitude": city.latitude, "$longitude": city.longitude,
+             "$timezone": city.timezone},
+        )
+
+
+async def get_city(geoname_id: int) -> CityRecord | None:
+    async with ydb_pool() as pool:
+        rows = await execute(
+            pool,
+            """
+            DECLARE $geoname_id AS Int64;
+            SELECT geoname_id, name, country_code, admin1, latitude, longitude, timezone
+            FROM city_lookup WHERE geoname_id = $geoname_id;
+            """,
+            {"$geoname_id": geoname_id},
+        )
+    row = _first_row(rows)
+    if row is None:
+        return None
+    return CityRecord(
+        geoname_id=int(_value(row, "geoname_id")),
+        name=_value(row, "name"), country_code=_value(row, "country_code"),
+        admin1=_value(row, "admin1"), latitude=float(_value(row, "latitude")),
+        longitude=float(_value(row, "longitude")), timezone=_value(row, "timezone"),
+    )
