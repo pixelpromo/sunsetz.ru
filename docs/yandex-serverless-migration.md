@@ -1,6 +1,6 @@
 # Yandex Cloud serverless migration
 
-Status: in progress on `feat/yandex-serverless`. The existing `main` branch remains unchanged.
+Status: implementation and unit tests are complete on `feat/yandex-serverless`; live Yandex Cloud integration is pending. The existing `main` branch remains unchanged.
 
 ## Current branch status
 
@@ -35,7 +35,7 @@ Run Catch The Sun without a permanently running process or a managed PostgreSQL/
 
 ## Migration sequence
 
-1. [x] Add a serverless entry point and webhook request parsing tests without changing the existing polling entry point.
+1. [x] Add a serverless entry point and webhook request parsing tests with a YDB-backed local polling entry point.
 2. [x] Introduce YDB repository operations for user, location, and reminder operations used by handlers.
    - [x] Add invocation-scoped YDB driver and query-session-pool bootstrap.
    - [x] Add initial YDB schema for users, one primary location, preferences, and reminder jobs.
