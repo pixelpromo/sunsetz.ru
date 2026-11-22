@@ -16,6 +16,7 @@ from aiogram.enums import ParseMode
 from aiogram.types import Update
 
 from app.config.settings import get_settings
+from app.database.ydb import execute as ydb_execute, ydb_pool
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,11 @@ def _body_from_event(event: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("Telegram update must be a JSON object")
     return payload
+
+
+async def _check_ydb() -> None:
+    async with ydb_pool() as pool:
+        await ydb_execute(pool, "SELECT 1 AS ok;")
 
 
 async def _process_update(payload: dict[str, Any]) -> None:
@@ -69,6 +75,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     del context
     if not isinstance(event, Mapping):
         return {"statusCode": 400, "body": "Invalid request event"}
+    if event.get("path") == "/_health":
+        try:
+            asyncio.run(_check_ydb())
+        except Exception:
+            logger.exception("YDB health check failed")
+            return {"statusCode": 503, "body": "YDB unavailable"}
+        return {"statusCode": 200, "body": "YDB OK"}
     settings = get_settings()
     expected_secret = (
         settings.webhook_secret.get_secret_value() if settings.webhook_secret else None
