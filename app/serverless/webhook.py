@@ -6,6 +6,8 @@ import asyncio
 import base64
 import json
 import logging
+import socket
+import ssl
 import hmac
 from collections.abc import Mapping
 from typing import Any
@@ -91,7 +93,72 @@ def _network_error_details(exc: BaseException) -> str:
     return " <- ".join(parts)
 
 
+async def _probe_telegram_transport() -> str:
+    """Check DNS, TCP/TLS and HTTPS reachability without using the bot token."""
+    host = "api.telegram.org"
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await asyncio.wait_for(
+            loop.getaddrinfo(host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM),
+            timeout=4,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"DNS lookup for {host} failed: {_network_error_details(exc)}"
+        ) from exc
+
+    candidates: list[tuple[int, str]] = []
+    for family, _socktype, _proto, _canonname, sockaddr in infos:
+        address = sockaddr[0]
+        if address not in [item[1] for item in candidates]:
+            candidates.append((family, address))
+        if len(candidates) == 2:
+            break
+    if not candidates:
+        raise RuntimeError(f"DNS lookup for {host} returned no IPv4 addresses")
+
+    failures: list[str] = []
+    for family, address in candidates:
+        writer = None
+        try:
+            _reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(
+                    address,
+                    443,
+                    ssl=ssl.create_default_context(),
+                    server_hostname=host,
+                    family=family,
+                ),
+                timeout=4,
+            )
+            writer.write(
+                f"GET / HTTP/1.1\\r\\nHost: {host}\\r\\nConnection: close\\r\\n\\r\\n".encode("ascii")
+            )
+            await writer.drain()
+            status_line = await asyncio.wait_for(_reader.readline(), timeout=3)
+            if not status_line:
+                raise RuntimeError("TLS connected, but the server sent no HTTP status")
+            status = status_line.decode("ascii", errors="replace").strip()
+            return f"HTTPS transport OK ({status})"
+        except Exception as exc:
+            failures.append(f"{_network_error_details(exc)}")
+        finally:
+            if writer is not None:
+                writer.close()
+                try:
+                    await asyncio.wait_for(writer.wait_closed(), timeout=1)
+                except Exception:
+                    pass
+
+    raise RuntimeError(
+        "TCP/TLS/HTTPS connection to api.telegram.org:443 failed: "
+        + "; ".join(failures)
+    )
+
+
 async def _check_telegram() -> None:
+    transport_result = await _probe_telegram_transport()
+    logger.info("Telegram transport probe: %s", transport_result)
     settings = get_settings()
     session = AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
     bot = Bot(
