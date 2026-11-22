@@ -28,3 +28,10 @@ def test_decodes_base64_body() -> None:
 def test_rejects_invalid_body(event: dict) -> None:
     with pytest.raises((ValueError, json.JSONDecodeError)):
         _body_from_event(event)
+
+
+def test_webhook_module_import_does_not_require_runtime_secrets() -> None:
+    # Importing the HTTP entry point must be safe during build/test collection.
+    import app.serverless.webhook as webhook
+
+    assert callable(webhook.handler)
