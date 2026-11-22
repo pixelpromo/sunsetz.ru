@@ -6,28 +6,48 @@ Telegram bot for local sunrise and sunset times, forecasts for today and tomorro
 
 - Python 3.12+
 - aiogram 3
-- PostgreSQL + SQLAlchemy 2 + Alembic
+- PostgreSQL + SQLAlchemy 2
 - Astral for astronomical calculations
 - IANA time zones via `zoneinfo`
-- Redis for cache/FSM (not the source of truth)
-- Database-backed notification worker
+- TimezoneFinder for GPS time-zone detection
+- GeoNames `cities5000` local city catalog
+- Redis reserved for cache/FSM
 - Docker Compose
 
-## Current implementation
+## Implemented
 
-- Local sunrise/sunset calculation using Astral and IANA time zones.
-- Initial unit tests for coordinates, time zones, and astronomical events.
-- GitHub Actions workflow for tests and lint checks on pushes and pull requests to `main`.
+- Telegram `/start` onboarding with automatic language detection for Russian, English, Spanish, German, French, Portuguese, Italian, Turkish, Simplified Chinese, and Japanese.
+- Main menu with location, today, tomorrow, reminders, and settings entries.
+- GPS location capture and time-zone detection.
+- Local city search backed by the GeoNames import utility.
+- Astral sunrise/sunset calculations for the selected location's local date.
+- Independent sunrise and sunset reminder preferences, defaulting to enabled 30-minute reminders.
+- Quick reminder offsets: 5, 10, 15, 20, 30, 45, and 60 minutes.
+- PostgreSQL-backed reminder jobs with duplicate protection, worker locking, retries, and stale-event cancellation.
+- GitHub Actions test workflow.
 
-## Development
+## Local setup on macOS
 
-1. Install Python 3.12 or newer.
-2. Copy `.env.example` to `.env` and set your Telegram bot token.
-3. Install dependencies: `python -m pip install -e ".[dev]"`
-4. Start the bot: `python -m app.main`
+1. Install Docker Desktop.
+2. Copy `.env.example` to `.env`.
+3. Set `BOT_TOKEN` to a **new, rotated token** from @BotFather.
+4. Set a strong local `POSTGRES_PASSWORD` in `.env`.
+5. Start services: `docker compose up --build -d`.
+6. Import cities: `docker compose run --rm bot python -m scripts.import_cities`.
+7. Follow bot logs: `docker compose logs -f bot`.
+8. Follow worker logs: `docker compose logs -f worker`.
 
-Never commit `.env` or real credentials.
+The GeoNames import downloads `cities5000.zip` from https://download.geonames.org/export/dump/. GeoNames data is provided under CC BY 4.0; attribution is required.
 
-## Product scope
+## Notes before production
 
-The MVP supports city search and GPS location, today/tomorrow forecasts, independent sunrise/sunset reminders, and 10 UI languages: Russian, English, Spanish, German, French, Portuguese, Italian, Turkish, Simplified Chinese, and Japanese.
+- Run Alembic migrations rather than relying on development `create_all` schema initialization.
+- Add full translations for every menu, error, and reminder string; the initial greeting catalog covers all ten languages, while some current flows still use Russian/English fallback text.
+- Add reverse geocoding for friendly GPS place names.
+- Expand custom reminder offsets to the full 1–180 minute range (the current UI exposes quick presets).
+- Add tests for database scheduling, callbacks, city search, and worker retry/idempotency behavior.
+- Review Telegram delivery semantics: database jobs are durable and retried, but a process crash immediately after Telegram accepts a message and before the sent status commits can still result in a duplicate delivery.
+
+## Security
+
+Never commit `.env`, bot tokens, passwords, or private keys. Rotate any Telegram token that has been exposed in chat or source control.
