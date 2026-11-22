@@ -419,18 +419,37 @@ async def finish_reminder_job(
             DECLARE $status AS Utf8;
             DECLARE $attempts AS Int32;
             DECLARE $last_error AS Utf8;
-            DECLARE $sent_at AS Timestamp;
-            DECLARE $scheduled_at AS Timestamp;
             UPDATE notification_jobs
             SET status = $status, attempts = $attempts, last_error = $last_error,
-                sent_at = $sent_at, scheduled_at = $scheduled_at, locked_at = NULL,
-                lock_token = ""
+                locked_at = NULL, lock_token = ""
             WHERE job_id = $job_id;
             """,
-            {"$job_id": job_id, "$status": status, "$attempts": attempts,
-             "$last_error": last_error or "", "$sent_at": sent_at or datetime(1970, 1, 1, tzinfo=timezone.utc),
-             "$scheduled_at": scheduled_at or datetime(9999, 1, 1, tzinfo=timezone.utc)},
+            {"$job_id": job_id, "$status": status,
+             "$attempts": (attempts, ydb.PrimitiveType.Int32),
+             "$last_error": last_error or ""},
         )
+        if sent_at is not None:
+            await execute(
+                pool,
+                """
+                DECLARE $job_id AS Utf8;
+                DECLARE $sent_at AS Timestamp;
+                UPDATE notification_jobs SET sent_at = $sent_at
+                WHERE job_id = $job_id;
+                """,
+                {"$job_id": job_id, "$sent_at": sent_at},
+            )
+        if scheduled_at is not None:
+            await execute(
+                pool,
+                """
+                DECLARE $job_id AS Utf8;
+                DECLARE $scheduled_at AS Timestamp;
+                UPDATE notification_jobs SET scheduled_at = $scheduled_at
+                WHERE job_id = $job_id;
+                """,
+                {"$job_id": job_id, "$scheduled_at": scheduled_at},
+            )
 
 
 async def set_user_inactive(telegram_id: int) -> None:
