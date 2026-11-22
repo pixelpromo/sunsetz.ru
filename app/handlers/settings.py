@@ -1,11 +1,9 @@
 from aiogram import F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from app.database.models import User
-from app.database.session import SessionFactory
+from app.database.repository import get_or_create_user, set_language
 from app.keyboards.main_menu import LABELS, main_menu
 from app.localization.catalog import normalize_language
-from app.services.user_service import get_or_create_user
 
 router = Router(name="settings")
 LANGUAGE_NAMES = {
@@ -21,7 +19,9 @@ def language_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text=name, callback_data=f"language:{code}")
         for code, name in LANGUAGE_NAMES.items()
     ]
-    return InlineKeyboardMarkup(inline_keyboard=[buttons[i:i + 2] for i in range(0, len(buttons), 2)])
+    return InlineKeyboardMarkup(
+        inline_keyboard=[buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    )
 
 
 @router.message(F.text.in_(SETTINGS_BUTTONS))
@@ -35,21 +35,17 @@ async def settings_menu(message: Message) -> None:
 
 
 @router.callback_query(F.data.startswith("language:"))
-async def set_language(callback: CallbackQuery) -> None:
+async def set_language_handler(callback: CallbackQuery) -> None:
     if not callback.from_user or not callback.data:
         return
     language = callback.data.split(":", maxsplit=1)[1]
     if language not in LANGUAGE_NAMES:
         await callback.answer("Unknown language", show_alert=True)
         return
-    async with SessionFactory() as session:
-        async with session.begin():
-            user = await get_or_create_user(
-                session, callback.from_user.id,
-                normalize_language(callback.from_user.language_code),
-            )
-            user.language = language
-            user.language_source = "manual"
+    await get_or_create_user(
+        callback.from_user.id, normalize_language(callback.from_user.language_code)
+    )
+    await set_language(callback.from_user.id, language)
     await callback.answer("Language saved")
     await callback.bot.send_message(
         callback.from_user.id,
