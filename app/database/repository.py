@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+import ydb
+
 from app.database.ydb import execute, ydb_pool
 
 
@@ -220,6 +222,6 @@ async def update_setting(
             """,
             {"$telegram_id": telegram_id, "$event_type": event_type,
              "$enabled": current.enabled if enabled is None else enabled,
-             "$offset_minutes": current.offset_minutes if offset_minutes is None
-             else offset_minutes},
+             "$offset_minutes": (current.offset_minutes if offset_minutes is None
+             else offset_minutes, ydb.PrimitiveType.Int32)},
         )
