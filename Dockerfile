@@ -8,6 +8,7 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY app ./app
+COPY scripts ./scripts
 RUN python -m pip install --upgrade pip && python -m pip install .
 
 CMD ["python", "-m", "app.main"]
