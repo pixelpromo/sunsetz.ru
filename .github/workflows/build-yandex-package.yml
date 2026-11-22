@@ -1,4 +1,4 @@
-name: Build Yandex Cloud Functions package
+name: Build Yandex Cloud Functions source archive
 
 on:
   push:
@@ -15,28 +15,24 @@ jobs:
     steps:
       - name: Check out branch
         uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install runtime dependencies into package root
+      - name: Create source ZIP (Yandex installs requirements.txt during build)
         run: |
-          python -m pip install --upgrade pip
-          mkdir -p build/package
-          python -m pip install --no-compile --no-cache-dir -r requirements.txt -t build/package
-          cp -R app build/package/app
-      - name: Create function ZIP with correct root layout
-        run: |
-          cd build/package
-          zip -qr ../../catchthesun-function.zip .
+          mkdir -p build/source
+          cp -R app build/source/app
+          cp requirements.txt build/source/requirements.txt
+          cd build/source
+          zip -qr ../../catchthesun-source.zip .
           cd ../..
-          unzip -l catchthesun-function.zip | head -40
-          test -f build/package/app/serverless/webhook.py
-          test -f build/package/app/scheduler/worker.py
-      - name: Upload ready-to-deploy ZIP
+          ls -lh catchthesun-source.zip
+          test -f build/source/app/serverless/webhook.py
+          test -f build/source/app/scheduler/worker.py
+          test -f build/source/requirements.txt
+          SIZE=$(stat -c%s catchthesun-source.zip)
+          test "$SIZE" -lt 4194304
+      - name: Upload source ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: catchthesun-python312-function
-          path: catchthesun-function.zip
+          name: catchthesun-source-python312
+          path: catchthesun-source.zip
           if-no-files-found: error
           retention-days: 7
