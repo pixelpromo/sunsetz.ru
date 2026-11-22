@@ -132,7 +132,7 @@ async def _probe_telegram_transport() -> str:
                 timeout=4,
             )
             writer.write(
-                f"GET / HTTP/1.1\\r\\nHost: {host}\\r\\nConnection: close\\r\\n\\r\\n".encode("ascii")
+                f"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii")
             )
             await writer.drain()
             status_line = await asyncio.wait_for(_reader.readline(), timeout=3)
