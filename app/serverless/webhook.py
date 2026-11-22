@@ -218,7 +218,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             asyncio.run(_check_telegram())
         except Exception as exc:
             logger.exception("Telegram Bot API connectivity check failed")
-            details = _network_error_details(exc)
+            # Preserve the safe, explicit diagnostic raised by our transport probe.
+            # The previous formatter discarded exception messages and returned only
+            # "RuntimeError", making Cloud Function failures impossible to diagnose
+            # when the console log viewer is unavailable.
+            details = str(exc)[:500] if isinstance(exc, RuntimeError) else _network_error_details(exc)
             return {"statusCode": 503, "body": f"Telegram Bot API unavailable: {details}"}
         return {"statusCode": 200, "body": "Telegram Bot API OK"}
 
