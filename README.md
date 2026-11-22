@@ -2,51 +2,60 @@
 
 Telegram bot for local sunrise and sunset times, forecasts for today and tomorrow, and configurable reminders.
 
-## Current implementation
+## Current architecture on feat/yandex-serverless
 
 - Python 3.12+ and aiogram 3
-- PostgreSQL + SQLAlchemy 2 for the current polling deployment
-- Astral for astronomical calculations
-- IANA time zones via `zoneinfo`
+- Yandex Database (YDB) for users, locations, reminder preferences and delivery jobs
+- Yandex Cloud Functions HTTP handler for Telegram updates
+- Yandex Cloud Timer Function for reminder planning and delivery
+- Astral for local astronomical calculations
 - TimezoneFinder for GPS time-zone detection
-- GeoNames `cities5000` local city catalog
-- Docker Compose for local development
-- GitHub Actions test workflow
+- Open-Meteo Geocoding API for city-name search
+- GitHub Actions tests
 
-The current application is still the original polling/PostgreSQL implementation. The Yandex Cloud serverless migration is being developed separately on the `feat/yandex-serverless` branch; see [the migration plan](docs/yandex-serverless-migration.md). Do not deploy this branch to Yandex Cloud yet.
+The serverless implementation is developed on `feat/yandex-serverless`. The `main` branch is intentionally unchanged. See [the migration and deployment guide](docs/yandex-serverless-migration.md).
 
-## Implemented
+## Implemented in the feature branch
 
-- Telegram `/start` onboarding with automatic language detection for Russian, English, Spanish, German, French, Portuguese, Italian, Turkish, Simplified Chinese, and Japanese.
-- Main menu with location, today, tomorrow, reminders, and settings entries.
-- GPS location capture and time-zone detection.
-- Local city search backed by the GeoNames import utility.
-- Astral sunrise/sunset calculations for the selected location's local date.
-- Independent sunrise and sunset reminder preferences, defaulting to enabled 30-minute reminders.
-- Quick reminder offsets: 5, 10, 15, 20, 30, 45, and 60 minutes.
-- PostgreSQL-backed reminder jobs with duplicate protection, worker locking, retries, and stale-event cancellation.
+- Telegram `/start` onboarding and language selection (10 languages)
+- Main menu with location, today, tomorrow, reminders and settings
+- GPS location capture and time-zone detection
+- City search and selection, with selected city cached in YDB
+- Sunrise/sunset calculations for the selected location's local date
+- Independent sunrise and sunset reminder preferences
+- Quick reminder offsets and custom `/offset sunrise|sunset MINUTES` command
+- Deterministic reminder job IDs, bounded timer batches and retry handling
+- Telegram webhook secret validation and JSON/Base64 request parsing
 
-## Local setup on macOS
+## Configuration
 
-1. Install Docker Desktop.
-2. Copy `.env.example` to `.env`.
-3. Set `BOT_TOKEN` to a **new, rotated token** from @BotFather.
-4. Set a strong local `POSTGRES_PASSWORD` in `.env`.
-5. Start services: `docker compose up --build -d`.
-6. Import cities: `docker compose run --rm bot python -m scripts.import_cities`.
-7. Follow bot logs: `docker compose logs -f bot`.
+Set these variables in the runtime environment (or a local `.env` file):
 
-The GeoNames import downloads `cities5000.zip` from https://download.geonames.org/export/dump/. GeoNames data is provided under CC BY 4.0; attribution is required.
+- `BOT_TOKEN` — Telegram bot token (rotate any token previously exposed in chat)
+- `YDB_ENDPOINT` — YDB endpoint
+- `YDB_DATABASE` — YDB database path
+- `WEBHOOK_SECRET` — required secret for the Telegram HTTP webhook
+- `LOG_LEVEL` — optional, defaults to `INFO`
 
-## Notes before production
+YDB credentials are resolved by the official YDB SDK from the runtime environment. For local development, use a service account authorized to access the database.
 
-- Run Alembic migrations rather than relying on development `create_all` schema initialization.
-- Add full translations for every menu, error, and reminder string; some current flows still use Russian/English fallback text.
-- Add reverse geocoding for friendly GPS place names.
-- Expand custom reminder offsets to the full 1–180 minute range (the current UI exposes quick presets).
-- Add tests for database scheduling, callbacks, city search, and worker retry/idempotency behavior.
-- Review Telegram delivery semantics: a process crash immediately after Telegram accepts a message and before the sent status commits can still result in a duplicate delivery.
+## Local development
+
+1. Install Python 3.12.
+2. Install dependencies with `python -m pip install -e ".[dev]"`.
+3. Configure `.env` with `BOT_TOKEN`, `YDB_ENDPOINT`, and `YDB_DATABASE`, plus YDB credentials.
+4. Start long polling with `python -m app.main`.
+
+The local polling entry point uses the same YDB-backed handlers as Cloud Functions. It does not require PostgreSQL.
+
+## Tests
+
+Run `pytest`. GitHub Actions runs the same suite on pushes to `main` and `feat/yandex-serverless`.
+
+## Deployment status
+
+Code-level tests pass in GitHub Actions. Live YDB query/schema validation, Cloud Functions deployment, timer trigger execution and Telegram end-to-end delivery still require access to a working Yandex Cloud account. Do not point Telegram's production webhook at this branch until those checks pass.
 
 ## Security
 
-Never commit `.env`, bot tokens, passwords, or private keys. Rotate any Telegram token that has been exposed in chat or source control.
+Never commit `.env`, bot tokens, passwords or private keys. Store secrets in the cloud secret/environment configuration and rotate any Telegram token exposed in chat or source control.
