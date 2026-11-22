@@ -12,6 +12,7 @@ from typing import Any
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.types import Update
 
@@ -19,6 +20,7 @@ from app.config.settings import get_settings
 from app.database.ydb import execute as ydb_execute, ydb_pool
 
 logger = logging.getLogger(__name__)
+TELEGRAM_HTTP_TIMEOUT = 8
 
 
 def _header(headers: Mapping[str, Any], name: str) -> str | None:
@@ -46,6 +48,20 @@ async def _check_ydb() -> None:
         await ydb_execute(pool, "SELECT 1 AS ok;")
 
 
+async def _check_telegram() -> None:
+    settings = get_settings()
+    session = AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
+    bot = Bot(
+        token=settings.bot_token.get_secret_value(),
+        session=session,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    try:
+        await bot.get_me()
+    finally:
+        await bot.session.close()
+
+
 async def _process_update(payload: dict[str, Any]) -> None:
     # Import handlers only at invocation time: importing their database layer at
     # module import would require runtime secrets during test collection.
@@ -56,8 +72,10 @@ async def _process_update(payload: dict[str, Any]) -> None:
     from app.handlers.start import router as start_router
 
     settings = get_settings()
+    session = AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
+        session=session,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dispatcher = Dispatcher()
@@ -75,13 +93,24 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     del context
     if not isinstance(event, Mapping):
         return {"statusCode": 400, "body": "Invalid request event"}
-    if event.get("path") == "/_health":
+
+    path = event.get("path")
+    if path == "/_health":
         try:
             asyncio.run(_check_ydb())
         except Exception:
             logger.exception("YDB health check failed")
             return {"statusCode": 503, "body": "YDB unavailable"}
         return {"statusCode": 200, "body": "YDB OK"}
+
+    if path == "/_telegram_health":
+        try:
+            asyncio.run(_check_telegram())
+        except Exception as exc:
+            logger.exception("Telegram Bot API connectivity check failed")
+            return {"statusCode": 503, "body": f"Telegram Bot API unavailable: {type(exc).__name__}"}
+        return {"statusCode": 200, "body": "Telegram Bot API OK"}
+
     settings = get_settings()
     expected_secret = (
         settings.webhook_secret.get_secret_value() if settings.webhook_secret else None
@@ -103,7 +132,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return {"statusCode": 400, "body": "Invalid Telegram update"}
 
     try:
-        asyncio.run(_process_update(payload))
+        asyncio.run(asyncio.wait_for(_process_update(payload), timeout=24))
+    except TimeoutError:
+        logger.exception("Telegram update processing exceeded 24 seconds")
+        return {"statusCode": 504, "body": "Update processing timed out"}
     except Exception:
         logger.exception("Failed to process Telegram update")
         return {"statusCode": 500, "body": "Update processing failed"}
