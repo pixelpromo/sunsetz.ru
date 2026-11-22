@@ -1,3 +1,4 @@
+# Build and verify the deployable Yandex Cloud Functions archive.
 name: Build Yandex Cloud Functions source archive
 
 on:
