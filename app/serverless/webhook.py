@@ -16,11 +16,6 @@ from aiogram.enums import ParseMode
 from aiogram.types import Update
 
 from app.config.settings import get_settings
-from app.handlers.location import router as location_router
-from app.handlers.menu import router as menu_router
-from app.handlers.notifications import router as notifications_router
-from app.handlers.settings import router as settings_router
-from app.handlers.start import router as start_router
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +41,14 @@ def _body_from_event(event: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _process_update(payload: dict[str, Any]) -> None:
+    # Import handlers only at invocation time: importing their database layer at
+    # module import would require runtime secrets during test collection.
+    from app.handlers.location import router as location_router
+    from app.handlers.menu import router as menu_router
+    from app.handlers.notifications import router as notifications_router
+    from app.handlers.settings import router as settings_router
+    from app.handlers.start import router as start_router
+
     settings = get_settings()
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
