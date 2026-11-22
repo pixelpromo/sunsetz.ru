@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Location, NotificationSetting, User
@@ -22,7 +22,19 @@ async def set_primary_location(
     session: AsyncSession, user: User, *, name: str, latitude: float,
     longitude: float, timezone: str, source: str, country_code: str | None = None,
 ) -> Location:
-    current = await session.scalar(select(Location).where(Location.user_id == user.id, Location.is_primary.is_(True)))
+    current = await session.scalar(select(Location).where(
+        Location.user_id == user.id, Location.is_primary.is_(True)
+    ))
+    if current is not None:
+        from app.database.models import NotificationJob
+        await session.execute(
+            update(NotificationJob)
+            .where(
+                NotificationJob.user_id == user.id,
+                NotificationJob.status == "pending",
+            )
+            .values(status="cancelled")
+        )
     if current is None:
         current = Location(user_id=user.id, name=name, latitude=latitude, longitude=longitude,
                            timezone=timezone, source=source, country_code=country_code, is_primary=True)
