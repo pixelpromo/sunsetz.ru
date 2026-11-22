@@ -59,6 +59,46 @@ async def show_reminders(message: Message) -> None:
         )
 
 
+@router.message(F.text.regexp(r"^/offset\s+(sunrise|sunset)\s+(\d{1,3})$"))
+async def set_custom_offset(message: Message) -> None:
+    if not message.from_user or not message.text:
+        return
+    parts = message.text.split()
+    event_type, offset_text = parts[1], parts[2]
+    offset = int(offset_text)
+    if not 1 <= offset <= 180:
+        await message.answer("Интервал должен быть от 1 до 180 минут.")
+        return
+    async with SessionFactory() as session:
+        async with session.begin():
+            user = await get_or_create_user(
+                session, message.from_user.id,
+                normalize_language(message.from_user.language_code),
+            )
+            setting = await session.scalar(select(NotificationSetting).where(
+                NotificationSetting.user_id == user.id,
+                NotificationSetting.event_type == event_type,
+            ))
+            if setting is None:
+                await message.answer("Настройка не найдена.")
+                return
+            setting.offset_minutes = offset
+            await session.execute(
+                NotificationJob.__table__.update()
+                .where(
+                    NotificationJob.user_id == user.id,
+                    NotificationJob.event_type == event_type,
+                    NotificationJob.status == "pending",
+                )
+                .values(status="cancelled")
+            )
+            language = user.language
+    await message.answer(
+        f"Интервал сохранён: {offset} мин." if language == "ru"
+        else f"Reminder interval saved: {offset} min."
+    )
+
+
 @router.callback_query(F.data.startswith("reminder:"))
 async def update_reminder(callback: CallbackQuery) -> None:
     if not callback.from_user or not callback.data:
