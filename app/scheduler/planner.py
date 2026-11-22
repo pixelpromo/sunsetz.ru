@@ -40,21 +40,22 @@ async def plan_upcoming_notifications() -> int:
                     scheduled_at = event_at - timedelta(minutes=preference.offset_minutes)
                     if scheduled_at <= local_now:
                         continue
-                    exists = await session.scalar(select(NotificationJob.id).where(
+                    existing = await session.scalar(select(NotificationJob).where(
                         NotificationJob.user_id == user.id,
                         NotificationJob.location_id == location.id,
                         NotificationJob.event_type == event_type,
                         NotificationJob.event_at == event_at,
                     ))
-                    if exists is None:
+                    if existing is None:
                         session.add(NotificationJob(
-                            user_id=user.id,
-                            location_id=location.id,
-                            event_type=event_type,
-                            event_at=event_at,
-                            scheduled_at=scheduled_at,
-                            status="pending",
+                            user_id=user.id, location_id=location.id,
+                            event_type=event_type, event_at=event_at,
+                            scheduled_at=scheduled_at, status="pending",
                         ))
                         created += 1
+                    elif existing.status in {"cancelled", "pending"}:
+                        existing.scheduled_at = scheduled_at
+                        existing.status = "pending"
+                        existing.attempts = 0
         await session.commit()
     return created
