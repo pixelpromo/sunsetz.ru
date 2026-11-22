@@ -359,7 +359,7 @@ async def claim_due_jobs(*, limit: int = 25, lock_token: str) -> list[ReminderJo
             DECLARE $token AS Utf8;
             DECLARE $limit AS Int32;
             UPDATE notification_jobs
-            SET status = "processing", locked_at = $now, last_error = $token
+            SET status = "processing", locked_at = $now, lock_token = $token
             WHERE job_id IN (
                 SELECT job_id FROM notification_jobs
                 WHERE scheduled_at <= $now AND (
@@ -385,7 +385,7 @@ async def claim_due_jobs(*, limit: int = 25, lock_token: str) -> list[ReminderJo
                    u.language AS language
             FROM notification_jobs AS j
             INNER JOIN users AS u ON j.telegram_id = u.telegram_id
-            WHERE j.status = "processing" AND j.last_error = $token;
+            WHERE j.status = "processing" AND j.lock_token = $token;
             """,
             {"$token": lock_token},
         )
@@ -423,7 +423,8 @@ async def finish_reminder_job(
             DECLARE $scheduled_at AS Timestamp;
             UPDATE notification_jobs
             SET status = $status, attempts = $attempts, last_error = $last_error,
-                sent_at = $sent_at, scheduled_at = $scheduled_at, locked_at = NULL
+                sent_at = $sent_at, scheduled_at = $scheduled_at, locked_at = NULL,
+                lock_token = ""
             WHERE job_id = $job_id;
             """,
             {"$job_id": job_id, "$status": status, "$attempts": attempts,
