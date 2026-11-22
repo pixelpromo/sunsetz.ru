@@ -39,6 +39,7 @@ async def render_settings(message: Message, telegram_id: int, language: str) -> 
     async with SessionFactory() as session:
         async with session.begin():
             user = await get_or_create_user(session, telegram_id, language)
+            language = user.language
             settings = (await session.scalars(
                 select(NotificationSetting).where(NotificationSetting.user_id == user.id)
             )).all()
@@ -70,6 +71,7 @@ async def update_reminder(callback: CallbackQuery) -> None:
                 session, callback.from_user.id,
                 normalize_language(callback.from_user.language_code),
             )
+            language = user.language
             setting = await session.scalar(select(NotificationSetting).where(
                 NotificationSetting.user_id == user.id,
                 NotificationSetting.event_type == event_type,
@@ -98,6 +100,5 @@ async def update_reminder(callback: CallbackQuery) -> None:
     if callback.message:
         await callback.bot.send_message(
             callback.message.chat.id,
-            "Настройки сохранены." if normalize_language(callback.from_user.language_code) == "ru"
-            else "Reminder settings saved.",
+            "Настройки сохранены." if language == "ru" else "Reminder settings saved.",
         )
