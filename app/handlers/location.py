@@ -5,6 +5,8 @@ from sqlalchemy import or_, select
 from app.database.models import City
 from app.database.session import SessionFactory
 from app.localization.catalog import normalize_language
+from app.keyboards.location import CITY_LABELS
+from app.keyboards.main_menu import LABELS
 from app.keyboards.main_menu import main_menu
 from app.services.location_service import timezone_for_coordinates
 from app.services.user_service import get_or_create_user, set_primary_location
@@ -37,7 +39,7 @@ async def receive_gps(message: Message) -> None:
     )
 
 
-@router.message(F.text.in_({"Ввести город", "Enter city"}))
+CITY_BUTTONS = {labels[0] for labels in CITY_LABELS.values()}\nMENU_BUTTONS = {label for labels in LABELS.values() for label in labels}\n\n\n@router.message(F.text.in_(CITY_BUTTONS))
 async def ask_city(message: Message) -> None:
     await message.answer("Напиши название города. Например: Хоста или Tallinn.")
 
