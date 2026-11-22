@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
@@ -111,6 +112,7 @@ async def _timer_handler_async() -> dict:
     planned = await plan_upcoming_notifications()
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
+        session=AiohttpSession(proxy=settings.bot_api_proxy or None),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     try:
