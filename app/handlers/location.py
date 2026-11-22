@@ -27,6 +27,7 @@ async def receive_gps(message: Message) -> None:
     async with SessionFactory() as session:
         async with session.begin():
             user = await get_or_create_user(session, message.from_user.id, lang)
+            lang = user.language
             name = f"{latitude:.4f}, {longitude:.4f}"
             await set_primary_location(
                 session, user, name=name, latitude=latitude, longitude=longitude,
@@ -98,6 +99,7 @@ async def select_city(callback: CallbackQuery) -> None:
                 session, callback.from_user.id,
                 normalize_language(callback.from_user.language_code),
             )
+            selected_language = user.language
             await set_primary_location(
                 session, user, name=city.name, latitude=city.latitude,
                 longitude=city.longitude, timezone=city.timezone,
@@ -110,5 +112,5 @@ async def select_city(callback: CallbackQuery) -> None:
         await callback.bot.send_message(
             callback.from_user.id,
             f"📍 <b>{label}</b>\nЧасовой пояс: {timezone}",
-            reply_markup=main_menu(normalize_language(callback.from_user.language_code)),
+            reply_markup=main_menu(selected_language),
         )
