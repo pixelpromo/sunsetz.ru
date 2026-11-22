@@ -5,27 +5,30 @@ from sqlalchemy import select
 from app.database.models import Location
 from app.database.session import SessionFactory
 from app.keyboards.location import location_keyboard
-from app.keyboards.main_menu import main_menu
+from app.keyboards.main_menu import LABELS, main_menu
 from app.localization.catalog import normalize_language
 from app.services.forecast_service import forecast_for_location
 from app.services.user_service import get_or_create_user
 
 router = Router(name="menu")
+LOCATION_BUTTONS = {labels[0] for labels in LABELS.values()}
+TODAY_BUTTONS = {labels[1] for labels in LABELS.values()}
+TOMORROW_BUTTONS = {labels[2] for labels in LABELS.values()}
 
 
-@router.message(F.text.in_({"📍 Место", "📍 Location"}))
+@router.message(F.text.in_(LOCATION_BUTTONS))
 async def choose_location(message: Message) -> None:
     lang = normalize_language(message.from_user.language_code if message.from_user else None)
-    await message.answer(
-        "Отправь геолокацию или введи название города."
-        if lang == "ru" else "Share your location or enter a city name.",
-        reply_markup=location_keyboard(lang),
-    )
+    prompts = {
+        "ru": "Отправь геолокацию или введи название города.",
+        "en": "Share your location or enter a city name.",
+    }
+    await message.answer(prompts.get(lang, prompts["en"]), reply_markup=location_keyboard(lang))
 
 
-@router.message(F.text.in_({"🌅 Сегодня", "🌇 Завтра", "🌅 Today", "🌇 Tomorrow"}))
+@router.message(F.text.in_(TODAY_BUTTONS | TOMORROW_BUTTONS))
 async def show_forecast(message: Message) -> None:
-    if not message.from_user:
+    if not message.from_user or not message.text:
         return
     lang = normalize_language(message.from_user.language_code)
     async with SessionFactory() as session:
@@ -46,14 +49,15 @@ async def show_forecast(message: Message) -> None:
             latitude, longitude, timezone, location_name = (
                 location.latitude, location.longitude, location.timezone, location.name
             )
-    tomorrow = message.text in {"🌇 Завтра", "🌇 Tomorrow"}
+    tomorrow = message.text in TOMORROW_BUTTONS
     days = forecast_for_location(latitude, longitude, timezone, 2)
     day, events = days[1 if tomorrow else 0]
-    title = "Завтра" if tomorrow else "Сегодня"
+    titles = {"ru": ("Сегодня", "Завтра"), "en": ("Today", "Tomorrow")}
+    title = titles.get(lang, titles["en"])[1 if tomorrow else 0]
     sunrise = events.sunrise.strftime("%H:%M") if events.sunrise else "—"
     sunset = events.sunset.strftime("%H:%M") if events.sunset else "—"
     await message.answer(
         f"📍 <b>{location_name}</b>\n{title}, {day:%d.%m.%Y}"
-        f"\n🌅 Рассвет: <b>{sunrise}</b>\n🌇 Закат: <b>{sunset}</b>",
+        f"\n🌅 Sunrise: <b>{sunrise}</b>\n🌇 Sunset: <b>{sunset}</b>",
         reply_markup=main_menu(lang),
     )
