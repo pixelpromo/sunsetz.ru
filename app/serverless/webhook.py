@@ -67,6 +67,8 @@ async def _process_update(payload: dict[str, Any]) -> None:
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """Yandex Cloud Functions HTTP handler."""
     del context
+    if not isinstance(event, Mapping):
+        return {"statusCode": 400, "body": "Invalid request event"}
     settings = get_settings()
     expected_secret = (
         settings.webhook_secret.get_secret_value() if settings.webhook_secret else None
