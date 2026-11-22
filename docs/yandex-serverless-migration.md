@@ -9,7 +9,7 @@ Status: in progress on `feat/yandex-serverless`. The existing `main` branch rema
 - Added webhook request parsing tests and a root `requirements.txt` for function packaging.
 - Added the official YDB Python SDK, invocation-scoped async driver/session-pool bootstrap, YDB endpoint/database settings, and an initial table/index schema.
 - Removed the unused Redis dependency, setting, and local Compose service.
-- **Not ready to deploy:** existing handlers still use SQLAlchemy with PostgreSQL. The YDB connection bootstrap and initial schema exist, but the application repositories and handlers have **not** been migrated to YDB. The webhook is still only an integration scaffold, not a working serverless deployment.
+- **Not ready to deploy:** existing handlers still use SQLAlchemy with PostgreSQL. The YDB connection bootstrap, initial schema, repository operations, and primary user-facing handlers now use YDB. City-name search and the reminder planner/dispatcher still need migration and live-database verification. The webhook is not ready for production until those pieces and a Telegram smoke test pass.
 
 ## Goal
 
@@ -39,7 +39,7 @@ Run Catch The Sun without a permanently running process or a managed PostgreSQL/
 2. [ ] Introduce a small storage interface for user, location, and reminder operations used by handlers.
    - [x] Add invocation-scoped YDB driver and query-session-pool bootstrap.
    - [x] Add initial YDB schema for users, one primary location, preferences, and reminder jobs.
-   - [ ] Implement repositories and migrate every handler away from SQLAlchemy.
+   - [ ] Migrate remaining city lookup and reminder scheduling/delivery paths; verify all YQL against a live YDB database.
 3. [ ] Implement that interface with YDB and add table/index creation instructions.
    - [x] Add initial schema SQL and due-job index definition.
 4. [ ] Adapt reminder planning/delivery to bounded function invocations and safe job claiming; make retries and duplicate-delivery behavior explicit.
