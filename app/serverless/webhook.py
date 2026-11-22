@@ -1,0 +1,91 @@
+"""HTTP entry point for Yandex Cloud Functions Telegram webhook.
+
+Configure the function entry point as: app.serverless.webhook.handler
+"""
+import asyncio
+import base64
+import json
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.types import Update
+
+from app.config.settings import get_settings
+from app.handlers.location import router as location_router
+from app.handlers.menu import router as menu_router
+from app.handlers.notifications import router as notifications_router
+from app.handlers.settings import router as settings_router
+from app.handlers.start import router as start_router
+
+logger = logging.getLogger(__name__)
+
+
+def _header(headers: Mapping[str, Any], name: str) -> str | None:
+    wanted = name.lower()
+    for key, value in headers.items():
+        if key.lower() == wanted and isinstance(value, str):
+            return value
+    return None
+
+
+def _body_from_event(event: Mapping[str, Any]) -> dict[str, Any]:
+    body = event.get("body")
+    if not isinstance(body, str):
+        raise ValueError("Request body is missing")
+    if event.get("isBase64Encoded"):
+        body = base64.b64decode(body, validate=True).decode("utf-8")
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise ValueError("Telegram update must be a JSON object")
+    return payload
+
+
+async def _process_update(payload: dict[str, Any]) -> None:
+    settings = get_settings()
+    bot = Bot(
+        token=settings.bot_token.get_secret_value(),
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dispatcher = Dispatcher()
+    for router in (start_router, menu_router, notifications_router, settings_router, location_router):
+        dispatcher.include_router(router)
+    try:
+        update = Update.model_validate(payload)
+        await dispatcher.feed_update(bot, update)
+    finally:
+        await bot.session.close()
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    """Yandex Cloud Functions HTTP handler."""
+    del context
+    settings = get_settings()
+    expected_secret = (
+        settings.webhook_secret.get_secret_value() if settings.webhook_secret else None
+    )
+    if not expected_secret:
+        logger.error("WEBHOOK_SECRET is not configured")
+        return {"statusCode": 503, "body": "Webhook is not configured"}
+
+    headers = event.get("headers") or {}
+    if not isinstance(headers, Mapping):
+        return {"statusCode": 400, "body": "Invalid headers"}
+    supplied_secret = _header(headers, "X-Telegram-Bot-Api-Secret-Token")
+    if supplied_secret is None or supplied_secret != expected_secret:
+        return {"statusCode": 403, "body": "Forbidden"}
+
+    try:
+        payload = _body_from_event(event)
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return {"statusCode": 400, "body": "Invalid Telegram update"}
+
+    try:
+        asyncio.run(_process_update(payload))
+    except Exception:
+        logger.exception("Failed to process Telegram update")
+        return {"statusCode": 500, "body": "Update processing failed"}
+    return {"statusCode": 200, "body": "OK"}
