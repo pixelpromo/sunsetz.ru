@@ -8,4 +8,4 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "catch-the-sun"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "21c1c2d5-9919-4946-a75f-1ebf7e893ca9"
