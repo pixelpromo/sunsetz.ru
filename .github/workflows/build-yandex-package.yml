@@ -16,23 +16,37 @@ jobs:
     steps:
       - name: Check out branch
         uses: actions/checkout@v4
-      - name: Prepare source directory (artifact ZIP itself is deployable)
+
+      - name: Install runtime dependencies and verify handler import
         run: |
-          mkdir -p build/source
-          cp -R app build/source/app
-          cp requirements.txt build/source/requirements.txt
-          test -f build/source/app/__init__.py
-          test -f build/source/app/serverless/webhook.py
-          test -f build/source/app/scheduler/worker.py
-          test -f build/source/requirements.txt
-          echo "Deployment archive root:"
-          find build/source -maxdepth 2 -type f | sort | head -40
-          SIZE=$(du -sb build/source | cut -f1)
-          test "$SIZE" -lt 4194304
-      - name: Upload deployable source directory
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -c "import app.serverless.webhook; print('Webhook import OK')"
+          python -c "import app.scheduler.worker; print('Worker import OK')"
+
+      - name: Build and verify deployable ZIP
+        run: |
+          mkdir -p build/package
+          cp -R app build/package/app
+          cp requirements.txt build/package/requirements.txt
+          test -f build/package/app/__init__.py
+          test -f build/package/app/serverless/__init__.py
+          test -f build/package/app/serverless/webhook.py
+          test -f build/package/app/scheduler/worker.py
+          cd build/package
+          zip -qr ../catchthesun-yandex-deploy.zip app requirements.txt
+          cd ../..
+          echo "Deploy ZIP contents:"
+          unzip -Z1 build/catchthesun-yandex-deploy.zip | sort
+          unzip -Z1 build/catchthesun-yandex-deploy.zip | grep -qx 'app/__init__.py'
+          unzip -Z1 build/catchthesun-yandex-deploy.zip | grep -qx 'app/serverless/webhook.py'
+          unzip -Z1 build/catchthesun-yandex-deploy.zip | grep -qx 'app/scheduler/worker.py'
+          unzip -Z1 build/catchthesun-yandex-deploy.zip | grep -qx 'requirements.txt'
+          test "$(stat -c%s build/catchthesun-yandex-deploy.zip)" -lt 4194304
+
+      - name: Upload deployable ZIP (inside the artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: catchthesun-source-python312
-          path: build/source/**
+          name: catchthesun-yandex-deploy
+          path: build/catchthesun-yandex-deploy.zip
           if-no-files-found: error
           retention-days: 7
