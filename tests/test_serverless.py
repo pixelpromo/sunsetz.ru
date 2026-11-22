@@ -1,4 +1,5 @@
-from datetime import date, datetime, timezone
+from datetime import datetime, time, timezone
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -39,11 +40,12 @@ async def test_planner_creates_deterministic_jobs(monkeypatch) -> None:
         ),),
     )
     monkeypatch.setattr(planner, "list_active_reminder_users", AsyncMock(return_value=[user]))
-    event_at = datetime(2026, 11, 23, 5, 0, tzinfo=timezone.utc)
-    monkeypatch.setattr(
-        planner, "calculate_sun_events",
-        lambda *args: SimpleNamespace(sunrise=event_at, sunset=None),
-    )
+    def events_for_day(latitude, longitude, event_date, timezone_name):
+        event_at = datetime.combine(
+            event_date, time(6), tzinfo=ZoneInfo(timezone_name)
+        )
+        return SimpleNamespace(sunrise=event_at, sunset=None)
+    monkeypatch.setattr(planner, "calculate_sun_events", events_for_day)
     saved = []
     async def save(**kwargs):
         saved.append(kwargs)
@@ -53,6 +55,6 @@ async def test_planner_creates_deterministic_jobs(monkeypatch) -> None:
     second = await planner.plan_upcoming_notifications()
 
     assert first == second
-    assert len(saved) == 4
-    assert len({item["job_id"] for item in saved}) == 2
+    assert len(saved) == 2
+    assert len({item["job_id"] for item in saved}) == 1
     assert all(item["telegram_id"] == 123 for item in saved)
