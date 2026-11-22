@@ -6,6 +6,7 @@ on:
     paths:
       - "app/**"
       - "requirements.txt"
+      - "scripts/**"
       - ".github/workflows/build-yandex-package.yml"
   workflow_dispatch:
 
