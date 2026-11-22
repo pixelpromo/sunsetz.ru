@@ -18,7 +18,15 @@ TOMORROW_BUTTONS = {labels[2] for labels in LABELS.values()}
 
 @router.message(F.text.in_(LOCATION_BUTTONS))
 async def choose_location(message: Message) -> None:
-    lang = normalize_language(message.from_user.language_code if message.from_user else None)
+    if not message.from_user:
+        return
+    async with SessionFactory() as session:
+        async with session.begin():
+            user = await get_or_create_user(
+                session, message.from_user.id,
+                normalize_language(message.from_user.language_code),
+            )
+            lang = user.language
     prompts = {
         "ru": "Отправь геолокацию или введи название города.",
         "en": "Share your location or enter a city name.",
@@ -30,10 +38,13 @@ async def choose_location(message: Message) -> None:
 async def show_forecast(message: Message) -> None:
     if not message.from_user or not message.text:
         return
-    lang = normalize_language(message.from_user.language_code)
     async with SessionFactory() as session:
         async with session.begin():
-            user = await get_or_create_user(session, message.from_user.id, lang)
+            user = await get_or_create_user(
+                session, message.from_user.id,
+                normalize_language(message.from_user.language_code),
+            )
+            lang = user.language
             location = await session.scalar(
                 select(Location).where(
                     Location.user_id == user.id, Location.is_primary.is_(True)
