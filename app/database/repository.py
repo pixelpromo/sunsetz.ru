@@ -357,6 +357,7 @@ async def claim_due_jobs(*, limit: int = 25, lock_token: str) -> list[ReminderJo
             DECLARE $now AS Timestamp;
             DECLARE $stale AS Timestamp;
             DECLARE $token AS Utf8;
+            DECLARE $limit AS Int32;
             UPDATE notification_jobs
             SET status = "processing", locked_at = $now, last_error = $token
             WHERE job_id IN (
@@ -366,12 +367,12 @@ async def claim_due_jobs(*, limit: int = 25, lock_token: str) -> list[ReminderJo
                     (status = "processing" AND locked_at < $stale)
                 )
                 ORDER BY scheduled_at
-                LIMIT 25
+                LIMIT $limit
             );
             """,
             {"$now": datetime.now(timezone.utc),
              "$stale": datetime.now(timezone.utc) - timedelta(minutes=5),
-             "$token": lock_token},
+             "$token": lock_token, "$limit": (limit, ydb.PrimitiveType.Int32)},
         )
         rows = await execute(
             pool,
