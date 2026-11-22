@@ -37,8 +37,8 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 PACKAGE="$TMP_DIR/package"
 mkdir -p "$PACKAGE"
-python3 -m pip install --disable-pip-version-check -r requirements.txt -t "$PACKAGE"
 cp -R app "$PACKAGE/app"
+cp requirements.txt "$PACKAGE/requirements.txt"
 (
   cd "$PACKAGE"
   zip -qr "$TMP_DIR/catchthesun.zip" .
@@ -55,18 +55,23 @@ ensure_function() {
 WEBHOOK_ID="$(ensure_function "$WEBHOOK_NAME")"
 WORKER_ID="$(ensure_function "$WORKER_NAME")"
 
+# Pass the same runtime configuration to both functions. Keep secrets out of logs.
+ENV_ARGS=(
+  --environment "BOT_TOKEN=$BOT_TOKEN"
+  --environment "WEBHOOK_SECRET=$WEBHOOK_SECRET"
+  --environment "YDB_ENDPOINT=$YDB_ENDPOINT"
+  --environment "YDB_DATABASE=$YDB_DATABASE"
+  --environment "YDB_METADATA_CREDENTIALS=1"
+  --environment "APP_ENV=production"
+  --environment "LOG_LEVEL=INFO"
+)
+
 echo "Publishing webhook function version..."
 yc serverless function version create \
   --function-id "$WEBHOOK_ID" --runtime python312 \
   --entrypoint app.serverless.webhook.handler --memory 512m \
   --execution-timeout 30s --service-account-id "$SA_ID" \
-  --environment "BOT_TOKEN=$BOT_TOKEN" \\
-  --environment "WEBHOOK_SECRET=$WEBHOOK_SECRET" \\
-  --environment "YDB_ENDPOINT=$YDB_ENDPOINT" \\
-  --environment "YDB_DATABASE=$YDB_DATABASE" \\
-  --environment "YDB_METADATA_CREDENTIALS=1" \\
-  --environment "APP_ENV=production" \\
-  --environment "LOG_LEVEL=INFO" \\
+  "${ENV_ARGS[@]}" \
   --source-path "$TMP_DIR/catchthesun.zip"
 
 echo "Publishing reminder worker function version..."
@@ -74,8 +79,7 @@ yc serverless function version create \
   --function-id "$WORKER_ID" --runtime python312 \
   --entrypoint app.scheduler.worker.timer_handler --memory 512m \
   --execution-timeout 60s --service-account-id "$SA_ID" \
-  --environment "$ENV_VARS" --source-path "$TMP_DIR/catchthesun.zip"
-
+  "${ENV_ARGS[@]}" --source-path "$TMP_DIR/catchthesun.zip"
 echo "Creating one-minute timer trigger if absent..."
 if ! yc serverless trigger get --name "$TIMER_NAME" >/dev/null 2>&1; then
   yc serverless trigger create timer --name "$TIMER_NAME" \
