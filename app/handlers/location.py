@@ -33,8 +33,7 @@ async def receive_gps(message: Message) -> None:
                 timezone=timezone, source="gps",
             )
     await message.answer(
-        f"Место сохранено: <b>{name}</b>
-Часовой пояс: {timezone}",
+        f"Место сохранено: <b>{name}</b>\nЧасовой пояс: {timezone}",
         reply_markup=main_menu(lang),
     )
 
@@ -51,12 +50,7 @@ async def ask_city(message: Message) -> None:
 async def search_city(message: Message) -> None:
     if not message.from_user or not message.text:
         return
-    if message.text.startswith("/") or message.text in {
-        "📍 Место", "📍 Location", "🌅 Сегодня", "🌇 Завтра",
-        "🌅 Today", "🌇 Tomorrow", "🔔 Уведомления", "🔔 Reminders",
-        "⚙️ Настройки", "⚙️ Settings", "Ввести город", "Enter city",
-        "Отмена", "Cancel",
-    }:
+    if message.text.startswith("/"):
         return
     term = message.text.strip()
     if len(term) < 2:
@@ -113,8 +107,8 @@ async def select_city(callback: CallbackQuery) -> None:
             timezone = city.timezone
     await callback.answer("Место сохранено")
     if callback.message:
-        await callback.message.answer(
-            f"📍 <b>{label}</b>
-Часовой пояс: {timezone}",
+        await callback.bot.send_message(
+            callback.from_user.id,
+            f"📍 <b>{label}</b>\nЧасовой пояс: {timezone}",
             reply_markup=main_menu(normalize_language(callback.from_user.language_code)),
         )
