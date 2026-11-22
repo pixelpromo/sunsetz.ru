@@ -38,7 +38,7 @@ async def plan_upcoming_notifications() -> int:
                     if preference is None or event_at is None:
                         continue
                     scheduled_at = event_at - timedelta(minutes=preference.offset_minutes)
-                    if scheduled_at <= local_now:
+                    if event_at <= local_now:
                         continue
                     existing = await session.scalar(select(NotificationJob).where(
                         NotificationJob.user_id == user.id,
