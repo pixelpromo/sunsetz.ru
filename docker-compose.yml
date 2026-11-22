@@ -14,39 +14,15 @@ services:
       retries: 10
     restart: unless-stopped
 
-  redis:
-    image: redis:7-alpine
-    volumes:
-      - redis_data:/data
-    restart: unless-stopped
-
   bot:
     build: .
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://catch_the_sun:${POSTGRES_PASSWORD:-change_me_locally}@postgres:5432/catch_the_sun
-      REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_started
-    restart: unless-stopped
-
-  worker:
-    build: .
-    command: ["python", "-m", "app.scheduler.worker"]
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://catch_the_sun:${POSTGRES_PASSWORD:-change_me_locally}@postgres:5432/catch_the_sun
-      REDIS_URL: redis://redis:6379/0
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_started
     restart: unless-stopped
 
 volumes:
   postgres_data:
-  redis_data:
