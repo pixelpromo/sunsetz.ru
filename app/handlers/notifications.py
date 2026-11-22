@@ -1,19 +1,18 @@
 from aiogram import F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
-from sqlalchemy import select
 
-from app.database.models import NotificationJob, NotificationSetting
-from app.database.session import SessionFactory
+from app.database.repository import (
+    get_or_create_user, get_settings, update_setting,
+)
 from app.keyboards.main_menu import LABELS
 from app.localization.catalog import normalize_language
-from app.services.user_service import get_or_create_user
 
 router = Router(name="notifications")
 OFFSETS = (5, 10, 15, 20, 30, 45, 60)
 REMINDER_BUTTONS = {labels[3] for labels in LABELS.values()}
 
 
-def reminder_keyboard(settings: list[NotificationSetting]) -> InlineKeyboardMarkup:
+def reminder_keyboard(settings) -> InlineKeyboardMarkup:
     by_type = {item.event_type: item for item in settings}
     rows = []
     for event_type, label in (("sunrise", "🌅 Sunrise"), ("sunset", "🌇 Sunset")):
@@ -36,15 +35,10 @@ def reminder_keyboard(settings: list[NotificationSetting]) -> InlineKeyboardMark
 
 
 async def render_settings(message: Message, telegram_id: int, language: str) -> None:
-    async with SessionFactory() as session:
-        async with session.begin():
-            user = await get_or_create_user(session, telegram_id, language)
-            language = user.language
-            settings = (await session.scalars(
-                select(NotificationSetting).where(NotificationSetting.user_id == user.id)
-            )).all()
+    user = await get_or_create_user(telegram_id, language)
+    settings = await get_settings(telegram_id)
     await message.answer(
-        "Настрой напоминания о рассвете и закате:" if language == "ru"
+        "Настрой напоминания о рассвете и закате:" if user.language == "ru"
         else "Configure sunrise and sunset reminders:",
         reply_markup=reminder_keyboard(settings),
     )
@@ -59,42 +53,26 @@ async def show_reminders(message: Message) -> None:
         )
 
 
-@router.message(F.text.regexp(r"^/offset\s+(sunrise|sunset)\s+(\d{1,3})$"))
+@router.message(F.text.regexp(r"^/offset\\s+(sunrise|sunset)\\s+(\\d{1,3})$"))
 async def set_custom_offset(message: Message) -> None:
     if not message.from_user or not message.text:
         return
-    parts = message.text.split()
-    event_type, offset_text = parts[1], parts[2]
+    _, event_type, offset_text = message.text.split()
     offset = int(offset_text)
     if not 1 <= offset <= 180:
         await message.answer("Интервал должен быть от 1 до 180 минут.")
         return
-    async with SessionFactory() as session:
-        async with session.begin():
-            user = await get_or_create_user(
-                session, message.from_user.id,
-                normalize_language(message.from_user.language_code),
-            )
-            setting = await session.scalar(select(NotificationSetting).where(
-                NotificationSetting.user_id == user.id,
-                NotificationSetting.event_type == event_type,
-            ))
-            if setting is None:
-                await message.answer("Настройка не найдена.")
-                return
-            setting.offset_minutes = offset
-            await session.execute(
-                NotificationJob.__table__.update()
-                .where(
-                    NotificationJob.user_id == user.id,
-                    NotificationJob.event_type == event_type,
-                    NotificationJob.status == "pending",
-                )
-                .values(status="cancelled")
-            )
-            language = user.language
+    await get_or_create_user(
+        message.from_user.id, normalize_language(message.from_user.language_code)
+    )
+    try:
+        await update_setting(message.from_user.id, event_type, offset_minutes=offset)
+    except LookupError:
+        await message.answer("Настройка не найдена.")
+        return
     await message.answer(
-        f"Интервал сохранён: {offset} мин." if language == "ru"
+        f"Интервал сохранён: {offset} мин." if
+        normalize_language(message.from_user.language_code) == "ru"
         else f"Reminder interval saved: {offset} min."
     )
 
@@ -104,41 +82,39 @@ async def update_reminder(callback: CallbackQuery) -> None:
     if not callback.from_user or not callback.data:
         return
     parts = callback.data.split(":")
+    if len(parts) not in (3, 4):
+        await callback.answer("Invalid reminder action.", show_alert=True)
+        return
     action, event_type = parts[1], parts[2]
-    async with SessionFactory() as session:
-        async with session.begin():
-            user = await get_or_create_user(
-                session, callback.from_user.id,
-                normalize_language(callback.from_user.language_code),
+    if event_type not in {"sunrise", "sunset"}:
+        await callback.answer("Unknown event.", show_alert=True)
+        return
+    await get_or_create_user(
+        callback.from_user.id, normalize_language(callback.from_user.language_code)
+    )
+    try:
+        if action == "toggle":
+            current = next(
+                item for item in await get_settings(callback.from_user.id)
+                if item.event_type == event_type
             )
-            language = user.language
-            setting = await session.scalar(select(NotificationSetting).where(
-                NotificationSetting.user_id == user.id,
-                NotificationSetting.event_type == event_type,
-            ))
-            if setting is None:
-                await callback.answer("Setting not found.", show_alert=True)
-                return
-            if action == "toggle":
-                setting.enabled = not setting.enabled
-            elif action == "offset" and len(parts) == 4:
-                offset = int(parts[3])
-                if not 1 <= offset <= 180:
-                    await callback.answer("Invalid reminder interval.", show_alert=True)
-                    return
-                setting.offset_minutes = offset
-            await session.execute(
-                NotificationJob.__table__.update()
-                .where(
-                    NotificationJob.user_id == user.id,
-                    NotificationJob.event_type == event_type,
-                    NotificationJob.status == "pending",
-                )
-                .values(status="cancelled")
+            await update_setting(
+                callback.from_user.id, event_type, enabled=not current.enabled
             )
+        elif action == "offset" and len(parts) == 4:
+            offset = int(parts[3])
+            if not 1 <= offset <= 180:
+                raise ValueError
+            await update_setting(
+                callback.from_user.id, event_type, offset_minutes=offset
+            )
+        else:
+            raise ValueError
+    except (ValueError, LookupError, StopIteration):
+        await callback.answer("Invalid reminder setting.", show_alert=True)
+        return
     await callback.answer("Saved")
     if callback.message:
         await callback.bot.send_message(
-            callback.message.chat.id,
-            "Настройки сохранены." if language == "ru" else "Reminder settings saved.",
+            callback.message.chat.id, "Настройки сохранены."
         )
