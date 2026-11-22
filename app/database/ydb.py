@@ -4,6 +4,7 @@ The driver and session pool live only for the duration of one function invocatio
 Credentials are resolved by the official SDK from the runtime environment.
 """
 from collections.abc import AsyncIterator
+import re
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -37,5 +38,23 @@ async def ydb_pool() -> AsyncIterator[Any]:
 
 
 async def execute(pool: Any, query: str, parameters: dict[str, Any] | None = None) -> list[Any]:
-    """Execute a bounded query and return its result sets."""
-    return await pool.execute_with_retries(query, parameters or {})
+    """Execute YQL with values typed from its DECLARE statements."""
+    declared = {
+        name: type_name
+        for name, type_name in re.findall(
+            r"DECLARE\s+(\$[A-Za-z_][A-Za-z0-9_]*)\s+AS\s+(Int64|Int32|Double|Bool|Utf8|Timestamp)\s*;",
+            query,
+            flags=re.IGNORECASE,
+        )
+    }
+    typed: dict[str, Any] = {}
+    for name, value in (parameters or {}).items():
+        if isinstance(value, tuple):
+            typed[name] = value
+            continue
+        type_name = declared.get(name)
+        if type_name is None:
+            raise ValueError(f"Missing YQL DECLARE type for parameter {name}")
+        primitive = getattr(ydb.PrimitiveType, type_name.capitalize())
+        typed[name] = (value, primitive)
+    return await pool.execute_with_retries(query, typed)
