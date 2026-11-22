@@ -1,4 +1,4 @@
-# Build and verify the deployable Yandex Cloud Functions archive (including network diagnostics).
+# Build and verify the deployable Yandex Cloud Functions archive (including staged DNS/TLS/HTTPS diagnostics).
 name: Build Yandex Cloud Functions source archive
 
 on:
