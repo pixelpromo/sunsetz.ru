@@ -43,6 +43,31 @@ def _body_from_event(event: Mapping[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _diagnostic_from_event(event: Mapping[str, Any]) -> str | None:
+    """Read health-check selector from Yandex HTTPS and console event variants."""
+    for key in ("queryStringParameters", "params"):
+        values = event.get(key)
+        if isinstance(values, Mapping):
+            value = values.get("check")
+            if isinstance(value, str):
+                return value.lower()
+
+    multi = event.get("multiValueQueryStringParameters")
+    if isinstance(multi, Mapping):
+        values = multi.get("check")
+        if isinstance(values, list) and values and isinstance(values[-1], str):
+            return values[-1].lower()
+
+    path = event.get("path")
+    if isinstance(path, str):
+        normalized = path.rstrip("/")
+        if normalized in ("/_health", "/_health/ydb"):
+            return "ydb"
+        if normalized in ("/_telegram_health", "/_health/telegram"):
+            return "telegram"
+    return None
+
+
 async def _check_ydb() -> None:
     async with ydb_pool() as pool:
         await ydb_execute(pool, "SELECT 1 AS ok;")
@@ -94,12 +119,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     if not isinstance(event, Mapping):
         return {"statusCode": 400, "body": "Invalid request event"}
 
-    path = event.get("path")
-    query = event.get("queryStringParameters") or {}
-    if not isinstance(query, Mapping):
-        query = {}
-    diagnostic = query.get("check")
-    if path == "/_health" or diagnostic == "ydb":
+    diagnostic = _diagnostic_from_event(event)
+    if diagnostic == "ydb":
         try:
             asyncio.run(_check_ydb())
         except Exception:
@@ -107,7 +128,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return {"statusCode": 503, "body": "YDB unavailable"}
         return {"statusCode": 200, "body": "YDB OK"}
 
-    if path == "/_telegram_health" or diagnostic == "telegram":
+    if diagnostic == "telegram":
         try:
             asyncio.run(_check_telegram())
         except Exception as exc:
