@@ -13,6 +13,12 @@ Telegram bot for local sunrise and sunset times, forecasts for today and tomorro
 - Database-backed notification worker
 - Docker Compose
 
+## Current implementation
+
+- Local sunrise/sunset calculation using Astral and IANA time zones.
+- Initial unit tests for coordinates, time zones, and astronomical events.
+- GitHub Actions workflow for tests and lint checks on pushes and pull requests to `main`.
+
 ## Development
 
 1. Install Python 3.12 or newer.
