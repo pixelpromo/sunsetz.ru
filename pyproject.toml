@@ -13,9 +13,6 @@ dependencies = [
   "pydantic-settings>=2.7,<3",
   "astral>=3.2,<4",
   "timezonefinder>=6.5,<7",
-  "SQLAlchemy[asyncio]>=2.0,<3",
-  "asyncpg>=0.30,<1",
-  "alembic>=1.14,<2",
   "structlog>=24.4,<26",
   "ydb>=3.0,<4",
 ]
