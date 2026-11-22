@@ -24,7 +24,7 @@ async def main() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dispatcher = Dispatcher()
-    for router in (start_router, location_router, menu_router, notifications_router, settings_router):
+    for router in (start_router, menu_router, notifications_router, settings_router, location_router):
         dispatcher.include_router(router)
 
     try:
