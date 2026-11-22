@@ -104,9 +104,8 @@ async def dispatch_due_jobs(bot: Bot, *, limit: int = 25) -> int:
     return sent
 
 
-async def timer_handler(event: dict, context) -> dict:
-    """Yandex Cloud Timer trigger entry point; bounded work per invocation."""
-    del event, context
+async def _timer_handler_async() -> dict:
+    """Run one bounded timer-trigger invocation."""
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
     planned = await plan_upcoming_notifications()
@@ -120,6 +119,12 @@ async def timer_handler(event: dict, context) -> dict:
         await bot.session.close()
     logger.info("Timer invocation planned=%s delivered=%s", planned, delivered)
     return {"statusCode": 200, "body": f"planned={planned}; delivered={delivered}"}
+
+
+def timer_handler(event: dict, context) -> dict:
+    """Synchronous Yandex Cloud Timer trigger entry point."""
+    del event, context
+    return asyncio.run(_timer_handler_async())
 
 
 async def main() -> None:
