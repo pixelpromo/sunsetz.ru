@@ -2,6 +2,7 @@
 # Keep aiogram before 3.29: 3.29 introduced RichTextUnion, triggering
 # an import-time typing/FailFast crash in the current Cloud Functions runtime.
 aiogram==3.28.2
+aiohttp-socks>=0.10,<1
 pydantic==2.11.7
 pydantic-settings>=2.7,<3
 astral>=3.2,<4
