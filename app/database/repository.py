@@ -248,6 +248,7 @@ class ReminderJob:
     location_name: str
     timezone: str
     attempts: int
+    language: str
 
 
 async def list_active_reminder_users() -> list[ActiveReminderUser]:
@@ -376,10 +377,14 @@ async def claim_due_jobs(*, limit: int = 25, lock_token: str) -> list[ReminderJo
             pool,
             """
             DECLARE $token AS Utf8;
-            SELECT job_id, telegram_id, event_type, event_at, scheduled_at,
-                   location_name, timezone, attempts
-            FROM notification_jobs
-            WHERE status = "processing" AND last_error = $token;
+            SELECT j.job_id AS job_id, j.telegram_id AS telegram_id,
+                   j.event_type AS event_type, j.event_at AS event_at,
+                   j.scheduled_at AS scheduled_at, j.location_name AS location_name,
+                   j.timezone AS timezone, j.attempts AS attempts,
+                   u.language AS language
+            FROM notification_jobs AS j
+            INNER JOIN users AS u ON j.telegram_id = u.telegram_id
+            WHERE j.status = "processing" AND j.last_error = $token;
             """,
             {"$token": lock_token},
         )
@@ -393,6 +398,7 @@ async def claim_due_jobs(*, limit: int = 25, lock_token: str) -> list[ReminderJo
             location_name=_value(row, "location_name"),
             timezone=_value(row, "timezone"),
             attempts=int(_value(row, "attempts", 0)),
+            language=_value(row, "language") or "ru",
         )
         for result_set in rows for row in getattr(result_set, "rows", ())
     ]
