@@ -48,3 +48,16 @@ CREATE TABLE notification_jobs (
 -- Required for bounded due-job scans in the timer-triggered function.
 CREATE INDEX idx_notification_jobs_due
 ON notification_jobs (status, scheduled_at) GLOBAL SYNC;
+
+
+-- Short-lived cache of geocoding results used by Telegram city-selection buttons.
+CREATE TABLE city_lookup (
+    geoname_id Int64 NOT NULL,
+    name Utf8,
+    country_code Utf8,
+    admin1 Utf8,
+    latitude Double,
+    longitude Double,
+    timezone Utf8,
+    PRIMARY KEY (geoname_id)
+);
