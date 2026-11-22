@@ -84,6 +84,9 @@ echo
 echo "Deployment versions published."
 echo "Webhook function ID: $WEBHOOK_ID"
 echo "Worker function ID:  $WORKER_ID"
-echo "Webhook secret (save this securely; do not post it in chat): $WEBHOOK_SECRET"
+SECRET_FILE="$HOME/.catchthesun-webhook-secret"
+printf "%s" "$WEBHOOK_SECRET" > "$SECRET_FILE"
+chmod 600 "$SECRET_FILE"
+echo "Webhook secret saved locally to $SECRET_FILE (not displayed)."
 echo
 echo "IMPORTANT: Telegram webhook has NOT been enabled. First test both functions and YDB."
