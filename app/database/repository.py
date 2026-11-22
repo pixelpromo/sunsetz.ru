@@ -4,7 +4,7 @@ Each public operation owns a short-lived invocation-scoped YDB pool. Values are
 always passed as YQL parameters; user input is never interpolated into queries.
 """
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import ydb
@@ -224,4 +224,190 @@ async def update_setting(
              "$enabled": current.enabled if enabled is None else enabled,
              "$offset_minutes": (current.offset_minutes if offset_minutes is None
              else offset_minutes, ydb.PrimitiveType.Int32)},
+        )
+
+
+@dataclass(frozen=True)
+class ActiveReminderUser:
+    telegram_id: int
+    language: str
+    latitude: float
+    longitude: float
+    timezone: str
+    location_name: str
+    settings: tuple[SettingRecord, ...]
+
+
+@dataclass(frozen=True)
+class ReminderJob:
+    job_id: str
+    telegram_id: int
+    event_type: str
+    event_at: datetime
+    scheduled_at: datetime
+    location_name: str
+    timezone: str
+    attempts: int
+
+
+async def list_active_reminder_users() -> list[ActiveReminderUser]:
+    async with ydb_pool() as pool:
+        rows = await execute(
+            pool,
+            """
+            SELECT u.telegram_id AS telegram_id, u.language AS language,
+                   l.latitude AS latitude, l.longitude AS longitude,
+                   l.timezone AS timezone, l.name AS location_name,
+                   s.event_type AS event_type, s.enabled AS enabled,
+                   s.offset_minutes AS offset_minutes
+            FROM users AS u
+            INNER JOIN locations AS l ON u.telegram_id = l.telegram_id
+            INNER JOIN notification_settings AS s ON u.telegram_id = s.telegram_id
+            WHERE u.is_active = true;
+            """,
+        )
+    users: dict[int, dict[str, Any]] = {}
+    for result_set in rows:
+        for row in getattr(result_set, "rows", ()):
+            telegram_id = int(_value(row, "telegram_id"))
+            entry = users.setdefault(telegram_id, {
+                "language": _value(row, "language") or "ru",
+                "latitude": float(_value(row, "latitude")),
+                "longitude": float(_value(row, "longitude")),
+                "timezone": _value(row, "timezone"),
+                "location_name": _value(row, "location_name"),
+                "settings": [],
+            })
+            entry["settings"].append(SettingRecord(
+                _value(row, "event_type"), bool(_value(row, "enabled")),
+                int(_value(row, "offset_minutes")),
+            ))
+    return [
+        ActiveReminderUser(telegram_id=telegram_id, **data)
+        for telegram_id, data in users.items()
+    ]
+
+
+async def upsert_reminder_job(
+    *, job_id: str, telegram_id: int, event_type: str, event_at: datetime,
+    scheduled_at: datetime, location_name: str, timezone_name: str,
+) -> None:
+    async with ydb_pool() as pool:
+        await execute(
+            pool,
+            """
+            DECLARE $job_id AS Utf8;
+            DECLARE $telegram_id AS Int64;
+            DECLARE $event_type AS Utf8;
+            DECLARE $event_at AS Timestamp;
+            DECLARE $scheduled_at AS Timestamp;
+            DECLARE $location_name AS Utf8;
+            DECLARE $timezone AS Utf8;
+            UPSERT INTO notification_jobs
+                (job_id, telegram_id, event_type, event_at, scheduled_at,
+                 location_name, timezone, status, attempts)
+            VALUES
+                ($job_id, $telegram_id, $event_type, $event_at, $scheduled_at,
+                 $location_name, $timezone, "pending", 0);
+            """,
+            {"$job_id": job_id, "$telegram_id": telegram_id,
+             "$event_type": event_type, "$event_at": event_at,
+             "$scheduled_at": scheduled_at, "$location_name": location_name,
+             "$timezone": timezone_name},
+        )
+
+
+async def claim_due_jobs(*, limit: int = 25, lock_token: str) -> list[ReminderJob]:
+    """Atomically mark a bounded batch as processing, then read only our claim.
+
+    The conditional UPDATE is a single YQL transaction. A unique token prevents
+    another invocation from processing this invocation's claimed rows.
+    """
+    if not 1 <= limit <= 100:
+        raise ValueError("Batch limit must be between 1 and 100")
+    async with ydb_pool() as pool:
+        await execute(
+            pool,
+            """
+            DECLARE $now AS Timestamp;
+            DECLARE $stale AS Timestamp;
+            DECLARE $token AS Utf8;
+            UPDATE notification_jobs
+            SET status = "processing", locked_at = $now, last_error = $token
+            WHERE job_id IN (
+                SELECT job_id FROM notification_jobs
+                WHERE scheduled_at <= $now AND (
+                    status = "pending" OR
+                    (status = "processing" AND locked_at < $stale)
+                )
+                ORDER BY scheduled_at
+                LIMIT 25
+            );
+            """,
+            {"$now": datetime.now(timezone.utc),
+             "$stale": datetime.now(timezone.utc) - timedelta(minutes=5),
+             "$token": lock_token},
+        )
+        rows = await execute(
+            pool,
+            """
+            DECLARE $token AS Utf8;
+            SELECT job_id, telegram_id, event_type, event_at, scheduled_at,
+                   location_name, timezone, attempts
+            FROM notification_jobs
+            WHERE status = "processing" AND last_error = $token;
+            """,
+            {"$token": lock_token},
+        )
+    return [
+        ReminderJob(
+            job_id=_value(row, "job_id"),
+            telegram_id=int(_value(row, "telegram_id")),
+            event_type=_value(row, "event_type"),
+            event_at=_value(row, "event_at"),
+            scheduled_at=_value(row, "scheduled_at"),
+            location_name=_value(row, "location_name"),
+            timezone=_value(row, "timezone"),
+            attempts=int(_value(row, "attempts", 0)),
+        )
+        for result_set in rows for row in getattr(result_set, "rows", ())
+    ]
+
+
+async def finish_reminder_job(
+    job_id: str, *, status: str, attempts: int, last_error: str | None = None,
+    sent_at: datetime | None = None, scheduled_at: datetime | None = None,
+) -> None:
+    if status not in {"sent", "failed", "cancelled", "pending"}:
+        raise ValueError("Unsupported reminder job status")
+    async with ydb_pool() as pool:
+        await execute(
+            pool,
+            """
+            DECLARE $job_id AS Utf8;
+            DECLARE $status AS Utf8;
+            DECLARE $attempts AS Int32;
+            DECLARE $last_error AS Utf8;
+            DECLARE $sent_at AS Timestamp;
+            DECLARE $scheduled_at AS Timestamp;
+            UPDATE notification_jobs
+            SET status = $status, attempts = $attempts, last_error = $last_error,
+                sent_at = $sent_at, scheduled_at = $scheduled_at, locked_at = NULL
+            WHERE job_id = $job_id;
+            """,
+            {"$job_id": job_id, "$status": status, "$attempts": attempts,
+             "$last_error": last_error or "", "$sent_at": sent_at or datetime(1970, 1, 1, tzinfo=timezone.utc),
+             "$scheduled_at": scheduled_at or datetime(9999, 1, 1, tzinfo=timezone.utc)},
+        )
+
+
+async def set_user_inactive(telegram_id: int) -> None:
+    async with ydb_pool() as pool:
+        await execute(
+            pool,
+            """
+            DECLARE $telegram_id AS Int64;
+            UPDATE users SET is_active = false WHERE telegram_id = $telegram_id;
+            """,
+            {"$telegram_id": telegram_id},
         )
