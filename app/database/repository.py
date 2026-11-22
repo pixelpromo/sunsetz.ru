@@ -293,6 +293,30 @@ async def upsert_reminder_job(
     scheduled_at: datetime, location_name: str, timezone_name: str,
 ) -> None:
     async with ydb_pool() as pool:
+        existing = await execute(
+            pool,
+            """
+            DECLARE $job_id AS Utf8;
+            SELECT status FROM notification_jobs WHERE job_id = $job_id;
+            """,
+            {"$job_id": job_id},
+        )
+        row = _first_row(existing)
+        status = _value(row, "status") if row is not None else None
+        if status in {"sent", "processing", "failed"}:
+            return
+        if status == "pending":
+            await execute(
+                pool,
+                """
+                DECLARE $job_id AS Utf8;
+                DECLARE $scheduled_at AS Timestamp;
+                UPDATE notification_jobs SET scheduled_at = $scheduled_at
+                WHERE job_id = $job_id AND status = "pending";
+                """,
+                {"$job_id": job_id, "$scheduled_at": scheduled_at},
+            )
+            return
         await execute(
             pool,
             """
@@ -305,10 +329,10 @@ async def upsert_reminder_job(
             DECLARE $timezone AS Utf8;
             UPSERT INTO notification_jobs
                 (job_id, telegram_id, event_type, event_at, scheduled_at,
-                 location_name, timezone, status, attempts)
+                 location_name, timezone, status, attempts, last_error)
             VALUES
                 ($job_id, $telegram_id, $event_type, $event_at, $scheduled_at,
-                 $location_name, $timezone, "pending", 0);
+                 $location_name, $timezone, "pending", 0, "");
             """,
             {"$job_id": job_id, "$telegram_id": telegram_id,
              "$event_type": event_type, "$event_at": event_at,
