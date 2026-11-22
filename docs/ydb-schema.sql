@@ -40,6 +40,7 @@ CREATE TABLE notification_jobs (
     status Utf8,
     attempts Int32,
     locked_at Timestamp,
+    lock_token Utf8,
     last_error Utf8,
     sent_at Timestamp,
     PRIMARY KEY (job_id)
