@@ -95,7 +95,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return {"statusCode": 400, "body": "Invalid request event"}
 
     path = event.get("path")
-    if path == "/_health":
+    query = event.get("queryStringParameters") or {}
+    if not isinstance(query, Mapping):
+        query = {}
+    diagnostic = query.get("check")
+    if path == "/_health" or diagnostic == "ydb":
         try:
             asyncio.run(_check_ydb())
         except Exception:
@@ -103,7 +107,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return {"statusCode": 503, "body": "YDB unavailable"}
         return {"statusCode": 200, "body": "YDB OK"}
 
-    if path == "/_telegram_health":
+    if path == "/_telegram_health" or diagnostic == "telegram":
         try:
             asyncio.run(_check_telegram())
         except Exception as exc:
