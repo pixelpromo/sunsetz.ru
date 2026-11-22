@@ -48,3 +48,18 @@ class NotificationSetting(Base):
     offset_minutes: Mapped[int] = mapped_column(Integer, default=30)
 
     user: Mapped[User] = relationship(back_populates="notification_settings")
+
+
+
+class City(Base):
+    __tablename__ = "cities"
+
+    geoname_id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), index=True)
+    ascii_name: Mapped[str] = mapped_column(String(200), index=True)
+    alternate_names: Mapped[str] = mapped_column(String(2000), default="")
+    country_code: Mapped[str] = mapped_column(String(2), index=True)
+    admin1: Mapped[str] = mapped_column(String(100), default="")
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    timezone: Mapped[str] = mapped_column(String(64))
