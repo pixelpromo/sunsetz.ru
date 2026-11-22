@@ -53,7 +53,7 @@ async def show_reminders(message: Message) -> None:
         )
 
 
-@router.message(F.text.regexp(r"^/offset\\s+(sunrise|sunset)\\s+(\\d{1,3})$"))
+@router.message(F.text.regexp(r"^/offset\s+(sunrise|sunset)\s+(\d{1,3})$"))
 async def set_custom_offset(message: Message) -> None:
     if not message.from_user or not message.text:
         return
