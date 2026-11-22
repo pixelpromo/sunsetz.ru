@@ -9,7 +9,6 @@ class Settings(BaseSettings):
 
     bot_token: SecretStr
     database_url: str = "postgresql+asyncpg://catch_the_sun:change_me@localhost:5432/catch_the_sun"
-    redis_url: str = "redis://localhost:6379/0"
     app_env: str = "development"
     log_level: str = "INFO"
 
