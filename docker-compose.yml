@@ -1,28 +1,5 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: catch_the_sun
-      POSTGRES_USER: catch_the_sun
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_locally}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U catch_the_sun -d catch_the_sun"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
   bot:
     build: .
     env_file: .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://catch_the_sun:${POSTGRES_PASSWORD:-change_me_locally}@postgres:5432/catch_the_sun
-    depends_on:
-      postgres:
-        condition: service_healthy
     restart: unless-stopped
-
-volumes:
-  postgres_data:
