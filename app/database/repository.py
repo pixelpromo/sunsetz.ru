@@ -60,29 +60,54 @@ async def get_or_create_user(telegram_id: int, language: str) -> UserRecord:
             pool,
             """
             DECLARE $telegram_id AS Int64;
-            DECLARE $language AS Utf8;
-            DECLARE $now AS Timestamp;
-            UPSERT INTO users (telegram_id, language, language_source, is_active, created_at)
-            VALUES ($telegram_id, $language, "telegram", true, $now);
-            UPSERT INTO notification_settings (telegram_id, event_type, enabled, offset_minutes)
-            VALUES ($telegram_id, "sunrise", true, 30);
-            UPSERT INTO notification_settings (telegram_id, event_type, enabled, offset_minutes)
-            VALUES ($telegram_id, "sunset", true, 30);
             SELECT telegram_id, language, language_source, is_active
             FROM users WHERE telegram_id = $telegram_id;
             """,
-            {"$telegram_id": telegram_id, "$language": language,
-             "$now": datetime.now(timezone.utc)},
+            {"$telegram_id": telegram_id},
         )
         row = _first_row(rows)
         if row is None:
-            raise RuntimeError("YDB did not return the created user")
-        # Preserve manually selected language.
-        if _value(row, "language_source") == "manual":
-            return UserRecord(telegram_id, _value(row, "language"),
-                              "manual", bool(_value(row, "is_active", True)))
-        return UserRecord(telegram_id, language, "telegram",
-                          bool(_value(row, "is_active", True)))
+            await execute(
+                pool,
+                """
+                DECLARE $telegram_id AS Int64;
+                DECLARE $language AS Utf8;
+                UPSERT INTO users
+                    (telegram_id, language, language_source, is_active, created_at)
+                VALUES
+                    ($telegram_id, $language, "telegram", true, CurrentUtcTimestamp());
+                """,
+                {"$telegram_id": telegram_id, "$language": language},
+            )
+            for event_type in ("sunrise", "sunset"):
+                await execute(
+                    pool,
+                    """
+                    DECLARE $telegram_id AS Int64;
+                    DECLARE $event_type AS Utf8;
+                    UPSERT INTO notification_settings
+                        (telegram_id, event_type, enabled, offset_minutes)
+                    VALUES ($telegram_id, $event_type, true, 30);
+                    """,
+                    {"$telegram_id": telegram_id, "$event_type": event_type},
+                )
+            return UserRecord(telegram_id, language, "telegram", True)
+        stored_language = _value(row, "language")
+        source = _value(row, "language_source")
+        active = bool(_value(row, "is_active", True))
+        if source != "manual" and stored_language != language:
+            await execute(
+                pool,
+                """
+                DECLARE $telegram_id AS Int64;
+                DECLARE $language AS Utf8;
+                UPDATE users SET language = $language
+                WHERE telegram_id = $telegram_id AND language_source != "manual";
+                """,
+                {"$telegram_id": telegram_id, "$language": language},
+            )
+            stored_language = language
+        return UserRecord(telegram_id, stored_language, source, active)
 
 
 async def set_language(telegram_id: int, language: str) -> None:
