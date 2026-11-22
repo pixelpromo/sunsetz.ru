@@ -9,7 +9,6 @@ class Settings(BaseSettings):
 
     bot_token: SecretStr
     webhook_secret: SecretStr | None = None
-    database_url: str = "postgresql+asyncpg://catch_the_sun:change_me@localhost:5432/catch_the_sun"
     ydb_endpoint: str | None = None
     ydb_database: str | None = None
     app_env: str = "development"
