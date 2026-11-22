@@ -73,6 +73,24 @@ async def _check_ydb() -> None:
         await ydb_execute(pool, "SELECT 1 AS ok;")
 
 
+def _network_error_details(exc: BaseException) -> str:
+    """Return safe transport diagnostics without exposing request URLs or secrets."""
+    parts: list[str] = []
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen and len(parts) < 5:
+        seen.add(id(current))
+        name = type(current).__name__
+        errno = getattr(current, "errno", None)
+        os_error = getattr(current, "os_error", None)
+        if errno is None and os_error is not None:
+            errno = getattr(os_error, "errno", None)
+        detail = f"{name}(errno={errno})" if errno is not None else name
+        parts.append(detail)
+        current = current.__cause__ or current.__context__
+    return " <- ".join(parts)
+
+
 async def _check_telegram() -> None:
     settings = get_settings()
     session = AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
@@ -133,7 +151,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             asyncio.run(_check_telegram())
         except Exception as exc:
             logger.exception("Telegram Bot API connectivity check failed")
-            return {"statusCode": 503, "body": f"Telegram Bot API unavailable: {type(exc).__name__}"}
+            details = _network_error_details(exc)
+            return {"statusCode": 503, "body": f"Telegram Bot API unavailable: {details}"}
         return {"statusCode": 200, "body": "Telegram Bot API OK"}
 
     settings = get_settings()
