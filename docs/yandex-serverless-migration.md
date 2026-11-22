@@ -7,8 +7,9 @@ Status: in progress on `feat/yandex-serverless`. The existing `main` branch rema
 - Added an HTTP entry point at `app.serverless.webhook.handler` for Yandex Cloud Functions.
 - The handler validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header, parses JSON/Base64 request bodies, and passes the update to the existing aiogram routers.
 - Added webhook request parsing tests and a root `requirements.txt` for function packaging.
+- Added the official YDB Python SDK, invocation-scoped async driver/session-pool bootstrap, YDB endpoint/database settings, and an initial table/index schema.
 - Removed the unused Redis dependency, setting, and local Compose service.
-- **Not ready to deploy:** existing handlers still use SQLAlchemy with PostgreSQL. The YDB storage adapter has not been implemented, so this webhook is only an integration scaffold, not a working serverless deployment.
+- **Not ready to deploy:** existing handlers still use SQLAlchemy with PostgreSQL. The YDB connection bootstrap and initial schema exist, but the application repositories and handlers have **not** been migrated to YDB. The webhook is still only an integration scaffold, not a working serverless deployment.
 
 ## Goal
 
@@ -36,7 +37,11 @@ Run Catch The Sun without a permanently running process or a managed PostgreSQL/
 
 1. [x] Add a serverless entry point and webhook request parsing tests without changing the existing polling entry point.
 2. [ ] Introduce a small storage interface for user, location, and reminder operations used by handlers.
+   - [x] Add invocation-scoped YDB driver and query-session-pool bootstrap.
+   - [x] Add initial YDB schema for users, one primary location, preferences, and reminder jobs.
+   - [ ] Implement repositories and migrate every handler away from SQLAlchemy.
 3. [ ] Implement that interface with YDB and add table/index creation instructions.
+   - [x] Add initial schema SQL and due-job index definition.
 4. [ ] Adapt reminder planning/delivery to bounded function invocations and safe job claiming; make retries and duplicate-delivery behavior explicit.
 5. [ ] Replace PostgreSQL-only city import/search assumptions with the chosen city lookup strategy.
 6. [ ] Add deployment configuration and a concise Yandex Cloud setup guide.
