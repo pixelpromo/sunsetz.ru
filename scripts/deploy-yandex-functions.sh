@@ -54,14 +54,20 @@ ensure_function() {
 
 WEBHOOK_ID="$(ensure_function "$WEBHOOK_NAME")"
 WORKER_ID="$(ensure_function "$WORKER_NAME")"
-ENV_VARS="BOT_TOKEN=$BOT_TOKEN,WEBHOOK_SECRET=$WEBHOOK_SECRET,YDB_ENDPOINT=$YDB_ENDPOINT,YDB_DATABASE=$YDB_DATABASE,YDB_METADATA_CREDENTIALS=1,APP_ENV=production,LOG_LEVEL=INFO"
 
 echo "Publishing webhook function version..."
 yc serverless function version create \
   --function-id "$WEBHOOK_ID" --runtime python312 \
   --entrypoint app.serverless.webhook.handler --memory 512m \
   --execution-timeout 30s --service-account-id "$SA_ID" \
-  --environment "$ENV_VARS" --source-path "$TMP_DIR/catchthesun.zip"
+  --environment "BOT_TOKEN=$BOT_TOKEN" \\
+  --environment "WEBHOOK_SECRET=$WEBHOOK_SECRET" \\
+  --environment "YDB_ENDPOINT=$YDB_ENDPOINT" \\
+  --environment "YDB_DATABASE=$YDB_DATABASE" \\
+  --environment "YDB_METADATA_CREDENTIALS=1" \\
+  --environment "APP_ENV=production" \\
+  --environment "LOG_LEVEL=INFO" \\
+  --source-path "$TMP_DIR/catchthesun.zip"
 
 echo "Publishing reminder worker function version..."
 yc serverless function version create \
@@ -73,7 +79,7 @@ yc serverless function version create \
 echo "Creating one-minute timer trigger if absent..."
 if ! yc serverless trigger get --name "$TIMER_NAME" >/dev/null 2>&1; then
   yc serverless trigger create timer --name "$TIMER_NAME" \
-    --cron-expression '* * ? * * *' \
+    --cron-expression '0/1 * * * ? *' \
     --invoke-function-id "$WORKER_ID" \
     --invoke-function-service-account-id "$SA_ID"
 else
