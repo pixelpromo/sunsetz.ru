@@ -94,17 +94,20 @@ def _network_error_details(exc: BaseException) -> str:
 
 
 async def _probe_telegram_transport() -> str:
-    """Check DNS, TCP/TLS and HTTPS reachability without using the bot token."""
+    """Check DNS, TCP, TLS and HTTPS separately without using the bot token."""
     host = "api.telegram.org"
+    port = 443
+    phase_timeout = 15
     loop = asyncio.get_running_loop()
+
     try:
         infos = await asyncio.wait_for(
-            loop.getaddrinfo(host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM),
-            timeout=4,
+            loop.getaddrinfo(host, port, family=socket.AF_INET, type=socket.SOCK_STREAM),
+            timeout=phase_timeout,
         )
     except Exception as exc:
         raise RuntimeError(
-            f"DNS lookup for {host} failed: {_network_error_details(exc)}"
+            f"DNS phase failed for {host}: {_network_error_details(exc)}"
         ) from exc
 
     candidates: list[tuple[int, str]] = []
@@ -115,33 +118,49 @@ async def _probe_telegram_transport() -> str:
         if len(candidates) == 2:
             break
     if not candidates:
-        raise RuntimeError(f"DNS lookup for {host} returned no IPv4 addresses")
+        raise RuntimeError(f"DNS phase returned no IPv4 addresses for {host}")
 
     failures: list[str] = []
     for family, address in candidates:
         writer = None
+        phase = "TCP"
         try:
-            _reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(
-                    address,
-                    443,
-                    ssl=ssl.create_default_context(),
-                    server_hostname=host,
-                    family=family,
-                ),
-                timeout=4,
-            )
-            writer.write(
-                f"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii")
-            )
-            await writer.drain()
-            status_line = await asyncio.wait_for(_reader.readline(), timeout=3)
-            if not status_line:
-                raise RuntimeError("TLS connected, but the server sent no HTTP status")
-            status = status_line.decode("ascii", errors="replace").strip()
-            return f"HTTPS transport OK ({status})"
+            try:
+                _reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(address, port, family=family),
+                    timeout=phase_timeout,
+                )
+            except Exception as exc:
+                raise RuntimeError(f"TCP phase failed for {address}:{port}: {_network_error_details(exc)}") from exc
+
+            phase = "TLS"
+            try:
+                await asyncio.wait_for(
+                    writer.start_tls(
+                        ssl.create_default_context(),
+                        server_hostname=host,
+                        ssl_handshake_timeout=phase_timeout,
+                    ),
+                    timeout=phase_timeout + 1,
+                )
+            except Exception as exc:
+                raise RuntimeError(f"TLS phase failed for {host} ({address}): {_network_error_details(exc)}") from exc
+
+            phase = "HTTPS"
+            try:
+                writer.write(
+                    f"GET / HTTP/1.1\\r\\nHost: {host}\\r\\nConnection: close\\r\\n\\r\\n".encode("ascii")
+                )
+                await asyncio.wait_for(writer.drain(), timeout=5)
+                status_line = await asyncio.wait_for(_reader.readline(), timeout=5)
+                if not status_line:
+                    raise RuntimeError("TLS connected, but the server sent no HTTP status")
+                status = status_line.decode("ascii", errors="replace").strip()
+                return f"HTTPS transport OK ({status})"
+            except Exception as exc:
+                raise RuntimeError(f"HTTPS phase failed for {host}: {_network_error_details(exc)}") from exc
         except Exception as exc:
-            failures.append(f"{_network_error_details(exc)}")
+            failures.append(str(exc))
         finally:
             if writer is not None:
                 writer.close()
@@ -150,10 +169,7 @@ async def _probe_telegram_transport() -> str:
                 except Exception:
                     pass
 
-    raise RuntimeError(
-        "TCP/TLS/HTTPS connection to api.telegram.org:443 failed: "
-        + "; ".join(failures)
-    )
+    raise RuntimeError("; ".join(failures))
 
 
 async def _check_telegram() -> None:
