@@ -6,8 +6,7 @@ Telegram bot for local sunrise and sunset times, forecasts for today and tomorro
 
 - Python 3.12+ and aiogram 3
 - Yandex Database (YDB) for users, locations, reminder preferences and delivery jobs
-- Yandex Cloud Functions HTTP handler for Telegram updates
-- Yandex Cloud Timer Function for reminder planning and delivery
+- Yandex Cloud Timer Function polls Telegram updates through `tg.pixelplus.ru` and also plans/delivers reminders
 - Astral for local astronomical calculations
 - TimezoneFinder for GPS time-zone detection
 - Open-Meteo Geocoding API for city-name search
@@ -25,7 +24,7 @@ The serverless implementation is developed on `feat/yandex-serverless`. The `mai
 - Independent sunrise and sunset reminder preferences
 - Quick reminder offsets and custom `/offset sunrise|sunset MINUTES` command
 - Deterministic reminder job IDs, bounded timer batches and retry handling
-- Telegram webhook secret validation and JSON/Base64 request parsing
+- Telegram long polling via the `getUpdates` method through `tg.pixelplus.ru`
 
 ## Configuration
 
@@ -34,8 +33,7 @@ Set these variables in the runtime environment (or a local `.env` file):
 - `BOT_TOKEN` — Telegram bot token (rotate any token previously exposed in chat)
 - `YDB_ENDPOINT` — YDB endpoint
 - `YDB_DATABASE` — YDB database path
-- `WEBHOOK_SECRET` — required secret for the Telegram HTTP webhook
-- `TG_PROXY_KEY` — optional secret key for the `tg.pixelplus.ru` Telegram Bot API gateway. When set, outgoing Bot API requests use this gateway; it is not a SOCKS/CONNECT proxy.
+- `TG_PROXY_KEY` — required secret key for the `tg.pixelplus.ru` Telegram Bot API gateway. Both `getUpdates` and outgoing Bot API calls use this gateway.
 - `LOG_LEVEL` — optional, defaults to `INFO`
 
 YDB credentials are resolved by the official YDB SDK from the runtime environment. For local development, use a service account authorized to access the database.
@@ -53,13 +51,11 @@ The local polling entry point uses the same YDB-backed handlers as Cloud Functio
 
 Run `pytest`. GitHub Actions runs the same suite on pushes to `main` and `feat/yandex-serverless`.
 
-## Deployment status
+## Telegram gateway and polling
 
-Code-level tests pass in GitHub Actions. Live YDB query/schema validation, Cloud Functions deployment, timer trigger execution and Telegram end-to-end delivery still require access to a working Yandex Cloud account. Do not point Telegram's production webhook at this branch until those checks pass.
+The bot uses `http://tg.pixelplus.ru/sendMessage.php` for both `getUpdates` and all replies. Telegram's webhook must be deleted once before enabling polling; this has already been done for the current bot. Do not call `setWebhook` again. Configure the existing Yandex timer function (`app.scheduler.worker.timer_handler`) to run every minute. Each invocation waits up to 20 seconds for updates, handles up to 100, acknowledges only successfully handled updates, and then sends due reminders. Keep exactly one active timer trigger/poller for this bot; Telegram does not allow simultaneous polling consumers.
 
-## Telegram gateway
-
-When `TG_PROXY_KEY` is configured, webhook replies and scheduled reminders use `http://tg.pixelplus.ru/sendMessage.php` with the gateway headers documented by the provider. The gateway supports JSON methods only and does not support file uploads. Its HTTP transport is unencrypted: the bot token and gateway key travel in request headers without TLS. Use only if this risk is accepted and keep the key/token in Yandex Function environment secrets. The Telegram webhook itself still goes directly from Telegram to the Yandex HTTPS function.
+The gateway supports JSON methods only and does not support file uploads. Its HTTP transport is unencrypted: the bot token and gateway key travel in request headers without TLS. Keep both values only in Yandex Function secrets/environment configuration.
 
 ## Security
 
