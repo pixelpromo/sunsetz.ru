@@ -23,6 +23,7 @@ from app.telegram_proxy import PixelplusTelegramSession
 
 logger = logging.getLogger(__name__)
 TELEGRAM_HTTP_TIMEOUT = 8
+WEBHOOK_PROCESS_TIMEOUT = 40
 
 
 def _header(headers: Mapping[str, Any], name: str) -> str | None:
@@ -271,9 +272,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return {"statusCode": 400, "body": "Invalid Telegram update"}
 
     try:
-        asyncio.run(asyncio.wait_for(_process_update(payload), timeout=24))
+        asyncio.run(asyncio.wait_for(_process_update(payload), timeout=WEBHOOK_PROCESS_TIMEOUT))
     except TimeoutError:
-        logger.exception("Telegram update processing exceeded 24 seconds")
+        logger.exception("Telegram update processing exceeded 40 seconds")
         return {"statusCode": 504, "body": "Update processing timed out"}
     except Exception:
         logger.exception("Failed to process Telegram update")
