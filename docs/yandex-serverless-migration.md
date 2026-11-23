@@ -1,75 +1,60 @@
-# Yandex Cloud serverless migration
+# Catch The Sun: Yandex Cloud deployment
 
-Status: implementation and unit tests are complete on `feat/yandex-serverless`; live Yandex Cloud integration is pending. The existing `main` branch remains unchanged.
+## Runtime architecture
 
-## Current branch status
+- **Always-on VM:** runs `docker compose` and `python -m app.main`. This is the only Telegram `getUpdates` long-polling consumer. Both incoming updates and replies go through `tg.pixelplus.ru`.
+- **Yandex Cloud Timer Function:** runs `app.scheduler.worker.timer_handler` every minute. It only plans and delivers scheduled sunrise/sunset reminders. It must never call `getUpdates`.
+- **YDB Serverless:** persistent user, location, reminder-preference and delivery-job storage.
 
-- Added an HTTP entry point at `app.serverless.webhook.handler` for Yandex Cloud Functions.
-- The handler validates Telegram's `X-Telegram-Bot-Api-Secret-Token` header, parses JSON/Base64 request bodies, and passes the update to the existing aiogram routers.
-- Added webhook request parsing tests and a root `requirements.txt` for function packaging.
-- Added the official YDB Python SDK, invocation-scoped async driver/session-pool bootstrap, YDB endpoint/database settings, and an initial table/index schema.
-- Removed the unused Redis dependency, setting, and local Compose service.
-- YDB repositories now back user-facing handlers, city lookup cache, reminder planner, and bounded timer worker. City-name search uses Open-Meteo Geocoding. CI covers request parsing, parameter typing, geocoding wrapper, and deterministic planning. **Still not production-verified:** YQL and concurrent job claiming require live YDB integration tests; deployment and Telegram smoke tests require Yandex Cloud access.
+The Telegram webhook was deleted for this bot. Do not call `setWebhook` again. Do not run two polling processes at once: Telegram permits only one active `getUpdates` consumer per bot token.
 
-## Goal
+## 1. VM setup for continuous polling
 
-Run Catch The Sun without a permanently running process or a managed PostgreSQL/Redis pair. Keep the existing product behavior where practical: Telegram updates, one saved location per user, local sunrise/sunset calculations, and independent reminder settings.
+1. Create an always-on Yandex Compute Cloud VM in a region with outbound access to `tg.pixelplus.ru` and the YDB endpoint.
+2. Attach a service account that has the required YDB permissions (at least the role already used by the working Cloud Function).
+3. Install Docker Engine and the Docker Compose plugin.
+4. Clone `pixelpromo/sunsetz.ru`, then check out `feat/yandex-serverless`.
+5. Copy `.env.example` to `.env` and set:
+   - `BOT_TOKEN`
+   - `TG_PROXY_KEY`
+   - `YDB_ENDPOINT`
+   - `YDB_DATABASE`
+   - any YDB credential variables required by the VM's service-account authentication method.
+6. Protect the file: `chmod 600 .env`.
+7. Start the long-polling process: `docker compose up -d --build`.
+8. Verify startup: `docker compose logs -f bot`. It should log `Starting continuous Pixelplus polling as @...` and stay running.
 
-## Target shape
+The Compose service has `restart: unless-stopped`; it will be restarted by Docker after a process or VM restart. Do not start a second copy of this container.
 
-- **Telegram webhook -> Yandex Cloud Function:** one invocation handles one Telegram update. No long-running polling loop.
-- **YDB Serverless:** persistent user, location, reminder-preference, and delivery-state storage. Do not use SQLite or files in the function's writable filesystem as persistent storage.
-- **Timer trigger -> reminder function:** invoke on a fixed interval; the function finds due reminders, claims them safely, sends Telegram messages, and records outcomes. No always-on worker.
-- **Astral:** retain local astronomical calculations; no sunrise/sunset API is needed.
-- **City selection:** GPS remains supported; city-name lookup uses Open-Meteo Geocoding and caches selected results in YDB.
-- **Secrets:** store the rotated Telegram bot token and YDB connection settings in Yandex Cloud secret/environment configuration. Never commit secrets.
+## 2. Keep the existing timer for reminders
 
-## Function configuration (after YDB migration)
+The existing timer trigger `catchthesun-polling-every-minute` can remain. It targets the existing function `catchthesun-webhook`, whose published version must have entry point `app.scheduler.worker.timer_handler`.
 
-- Runtime: Python 3.12, after confirming the currently supported Yandex Cloud runtime.
-- Telegram HTTP entry point: `app.serverless.webhook.handler`.\n- Timer entry point: `app.scheduler.worker.timer_handler`.
-- Dependencies: install from the root `requirements.txt`.
-- Environment variables: `BOT_TOKEN`, `WEBHOOK_SECRET`, `YDB_ENDPOINT`, `YDB_DATABASE`, and `YDB_METADATA_CREDENTIALS=1`. Set these in function environment/secret configuration; never commit tokens. Attach a service account to both functions and grant it the `ydb.editor` role on the database (or its containing folder). The YDB SDK uses metadata credentials inside Cloud Functions.
-- Set Telegram webhook with the same secret token configured as `WEBHOOK_SECRET`. Do not send the token in chat or commit it.
-- Apply every statement in `docs/ydb-schema.sql` before enabling either function.\n- Configure a timer trigger for the timer function (start with a 1-minute interval and monitor duration).\n- Configure Telegram webhook only after a live YDB connectivity check and end-to-end test. Rotate any bot token previously exposed in chat before deployment.
+Publish a new version of that existing Cloud Function from the current branch before starting the VM poller. The updated timer handler is reminder-only: it calls the YDB planner and sends due reminders through `tg.pixelplus.ru`; it does not call `getUpdates`. Keep `BOT_TOKEN`, `TG_PROXY_KEY`, `YDB_ENDPOINT`, `YDB_DATABASE`, and YDB service-account permissions configured on the function.
 
-## Migration sequence
+Do not delete the timer trigger: it is still responsible for reminders. Do not change its schedule just to make chat replies faster.
 
-1. [x] Add a serverless entry point and webhook request parsing tests with a YDB-backed local polling entry point.
-2. [x] Introduce YDB repository operations for user, location, and reminder operations used by handlers.
-   - [x] Add invocation-scoped YDB driver and query-session-pool bootstrap.
-   - [x] Add initial YDB schema for users, one primary location, preferences, and reminder jobs.
-   - [x] Migrate city lookup and reminder scheduling/delivery paths.\n   - [ ] Verify all YQL against a live YDB database.
-3. [x] Implement YDB repository operations and add table/index creation instructions.
-   - [x] Add initial schema SQL and due-job index definition.
-4. [x] Add bounded timer handler, deterministic job IDs, claim tokens, five-attempt retry policy, and duplicate-delivery caveat. Live concurrency verification remains open.
-5. [x] Replace PostgreSQL city import/search with Open-Meteo Geocoding and a YDB lookup cache.
-6. [x] Document function entry points, runtime variables, schema setup, timer trigger, and webhook activation order.
-7. [ ] Confirm latest CI is green, then run live YDB integration and Telegram smoke tests before considering any changes to `main`.
+## 3. Telegram gateway
 
-## Important constraints and open checks
+The gateway endpoint is `http://tg.pixelplus.ru/sendMessage.php`. The custom aiogram session sends both `getUpdates` and outgoing Bot API methods to this endpoint. Long polling requests wait up to 20 seconds at the gateway, but the process remains connected between updates, so replies no longer wait for the one-minute Cloud Timer schedule.
 
-- Cloud Functions are stateless and can be invoked concurrently. Every invocation must tolerate retries and concurrent execution.
-- The webhook handler must validate the configured secret token. It currently returns 503 if `WEBHOOK_SECRET` is absent and 403 for an invalid/missing request header.
-- A timer-triggered function must have a bounded execution time and a batch limit.
-- Telegram message delivery and a database write cannot be made one atomic transaction. A crash between sending and recording success can still produce a duplicate; the design should minimize and document this.
-- Confirm current Yandex Cloud runtime, trigger limits, YDB pricing/free allowances, region, and network access before deployment. Do not promise that the service will remain free.
-- Keep `main` intact until the serverless branch passes tests and a real Telegram smoke test.
+The gateway supports JSON Bot API methods only; file uploads/downloads are not supported. Its HTTP transport is unencrypted, so the bot token and gateway key are sent in HTTP headers without TLS. Keep the VM private, restrict SSH access, do not expose the bot process as a public HTTP service, and protect `.env` with restrictive permissions.
 
-## Deliberately not included
+## 4. Rollout order (important)
 
-No Kubernetes, Docker Compose in production, Redis, PostgreSQL server, continuously running worker, or separate VPS.
+1. Push the updated code and wait for CI to pass.
+2. Build/publish a new version of the existing `catchthesun-webhook` function with entry point `app.scheduler.worker.timer_handler`, timeout 60 seconds, and its existing environment variables. This changes the timer to reminder-only.
+3. Confirm the existing one-minute trigger remains Active.
+4. Only then start the VM container with `docker compose up -d --build`. This avoids two concurrent polling consumers.
+5. Send `/start` to the bot. Replies should arrive as soon as the gateway returns the update, not on the next minute tick.
+6. Test a reminder and verify the timer still delivers it.
 
+## 5. Operations
 
-## Current deployment checklist
+- View bot output: `docker compose logs -f --tail=100 bot`.
+- Restart bot: `docker compose restart bot`.
+- Deploy new code: `git pull` then `docker compose up -d --build`.
+- Stop bot: `docker compose down`.
+- Never run more than one bot container for this token.
 
-1. Create a YDB Serverless database and note its endpoint and database path.
-2. Execute all CREATE TABLE and CREATE INDEX statements from docs/ydb-schema.sql in the YDB query editor, one statement at a time.
-3. Create a Python 3.12 Cloud Function for Telegram with entry point app.serverless.webhook.handler; upload repository source and install root requirements.txt.
-4. Configure BOT_TOKEN, WEBHOOK_SECRET, YDB_ENDPOINT, and YDB_DATABASE. Use a newly rotated Telegram bot token.
-5. Create a second Python 3.12 Cloud Function with entry point app.scheduler.worker.timer_handler and the same runtime variables.
-6. Attach a timer trigger to the second function. Each invocation processes at most 25 jobs; monitor duration and failures.
-7. Test YDB read/write operations, Telegram /start, city selection, GPS selection, language/reminder settings, and one test notification.
-8. Only after those checks, set Telegram webhook URL and matching secret token.
-
-The code and CI cannot create Yandex Cloud resources or prove live database schema/permissions. Those final integration checks must be performed in the cloud account; until then this branch is prepared but not certified production-ready.
+YDB access from the VM must be verified during deployment. If the VM's service-account credentials are not automatically discovered by the installed YDB SDK, configure the supported YDB credential mechanism for that VM rather than copying Cloud Function-only environment settings blindly.
