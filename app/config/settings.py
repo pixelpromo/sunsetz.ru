@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     bot_token: SecretStr
-    bot_api_proxy: str | None = None
+    tg_proxy_key: SecretStr | None = None
     webhook_secret: SecretStr | None = None
     ydb_endpoint: str | None = None
     ydb_database: str | None = None
