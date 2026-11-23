@@ -105,27 +105,53 @@ async def dispatch_due_jobs(bot: Bot, *, limit: int = 25) -> int:
     return sent
 
 
+async def poll_telegram_updates(bot: Bot, *, limit: int = 100) -> int:
+    """Fetch and dispatch Telegram updates through tg.pixelplus.ru.
+
+    Telegram confirms updates only when a subsequent getUpdates call uses a
+    higher offset. We advance that offset only after an update was handled.
+    A final zero-wait request acknowledges the processed batch; if it happens
+    to return another update, that update remains unconfirmed for the next run.
+    """
+    from app.serverless.webhook import _process_update
+
+    updates = await bot.get_updates(timeout=20, limit=limit)
+    if not updates:
+        return 0
+
+    offset = None
+    processed = 0
+    for update in updates:
+        await _process_update(update.model_dump(exclude_none=True))
+        offset = update.update_id + 1
+        processed += 1
+
+    # Acknowledge the successfully processed batch without waiting for new
+    # messages. Any update returned here is deliberately left unconfirmed.
+    await bot.get_updates(offset=offset, timeout=0, limit=1)
+    return processed
+
+
 async def _timer_handler_async() -> dict:
     """Run one bounded timer-trigger invocation."""
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
+    if not settings.tg_proxy_key:
+        raise RuntimeError("TG_PROXY_KEY is required: Telegram polling and replies must use tg.pixelplus.ru")
     planned = await plan_upcoming_notifications()
-    session = (
-        PixelplusTelegramSession(settings.tg_proxy_key.get_secret_value(), timeout=35)
-        if settings.tg_proxy_key
-        else None
-    )
+    session = PixelplusTelegramSession(settings.tg_proxy_key.get_secret_value(), timeout=35)
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
         session=session,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     try:
+        received = await poll_telegram_updates(bot, limit=100)
         delivered = await dispatch_due_jobs(bot, limit=25)
     finally:
         await bot.session.close()
-    logger.info("Timer invocation planned=%s delivered=%s", planned, delivered)
-    return {"statusCode": 200, "body": f"planned={planned}; delivered={delivered}"}
+    logger.info("Timer invocation received=%s planned=%s delivered=%s", received, planned, delivered)
+    return {"statusCode": 200, "body": f"received={received}; planned={planned}; delivered={delivered}"}
 
 
 def timer_handler(event: dict, context) -> dict:
