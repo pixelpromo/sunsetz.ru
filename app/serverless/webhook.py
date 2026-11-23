@@ -14,12 +14,12 @@ from typing import Any
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
-from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.types import Update
 
 from app.config.settings import get_settings
 from app.database.ydb import execute as ydb_execute, ydb_pool
+from app.telegram_proxy import PixelplusTelegramSession
 
 logger = logging.getLogger(__name__)
 TELEGRAM_HTTP_TIMEOUT = 8
@@ -174,15 +174,13 @@ async def _probe_telegram_transport() -> str:
 
 async def _check_telegram() -> None:
     settings = get_settings()
-    if settings.bot_api_proxy:
-        logger.info("Telegram connectivity check is using configured BOT_API_PROXY")
+    if settings.tg_proxy_key:
+        logger.info("Telegram connectivity check is using tg.pixelplus.ru gateway")
+        session = PixelplusTelegramSession(settings.tg_proxy_key.get_secret_value(), timeout=35)
     else:
         transport_result = await _probe_telegram_transport()
         logger.info("Telegram transport probe: %s", transport_result)
-    session = AiohttpSession(
-        timeout=TELEGRAM_HTTP_TIMEOUT,
-        proxy=settings.bot_api_proxy or None,
-    )
+        session = AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
         session=session,
@@ -204,9 +202,10 @@ async def _process_update(payload: dict[str, Any]) -> None:
     from app.handlers.start import router as start_router
 
     settings = get_settings()
-    session = AiohttpSession(
-        timeout=TELEGRAM_HTTP_TIMEOUT,
-        proxy=settings.bot_api_proxy or None,
+    session = (
+        PixelplusTelegramSession(settings.tg_proxy_key.get_secret_value(), timeout=35)
+        if settings.tg_proxy_key
+        else AiohttpSession(timeout=TELEGRAM_HTTP_TIMEOUT)
     )
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
