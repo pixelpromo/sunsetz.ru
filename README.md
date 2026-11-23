@@ -35,6 +35,7 @@ Set these variables in the runtime environment (or a local `.env` file):
 - `YDB_ENDPOINT` — YDB endpoint
 - `YDB_DATABASE` — YDB database path
 - `WEBHOOK_SECRET` — required secret for the Telegram HTTP webhook
+- `TG_PROXY_KEY` — optional secret key for the `tg.pixelplus.ru` Telegram Bot API gateway. When set, outgoing Bot API requests use this gateway; it is not a SOCKS/CONNECT proxy.
 - `LOG_LEVEL` — optional, defaults to `INFO`
 
 YDB credentials are resolved by the official YDB SDK from the runtime environment. For local development, use a service account authorized to access the database.
@@ -55,6 +56,10 @@ Run `pytest`. GitHub Actions runs the same suite on pushes to `main` and `feat/y
 ## Deployment status
 
 Code-level tests pass in GitHub Actions. Live YDB query/schema validation, Cloud Functions deployment, timer trigger execution and Telegram end-to-end delivery still require access to a working Yandex Cloud account. Do not point Telegram's production webhook at this branch until those checks pass.
+
+## Telegram gateway
+
+When `TG_PROXY_KEY` is configured, webhook replies and scheduled reminders use `http://tg.pixelplus.ru/sendMessage.php` with the gateway headers documented by the provider. The gateway supports JSON methods only and does not support file uploads. Its HTTP transport is unencrypted: the bot token and gateway key travel in request headers without TLS. Use only if this risk is accepted and keep the key/token in Yandex Function environment secrets. The Telegram webhook itself still goes directly from Telegram to the Yandex HTTPS function.
 
 ## Security
 
