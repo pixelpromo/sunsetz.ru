@@ -105,12 +105,43 @@ async def dispatch_due_jobs(bot: Bot, *, limit: int = 25) -> int:
     return sent
 
 
-async def _timer_handler_async() -> dict:
-    """Run one bounded reminder-planning and delivery batch.
+async def poll_telegram_updates(bot: Bot, *, limit: int = 100, max_batches: int = 5) -> int:
+    """Fetch pending updates through the Pixelplus gateway and dispatch them.
 
-    Telegram update polling lives in the always-on app.main process. Keeping
-    this timer reminder-only prevents two concurrent getUpdates consumers.
+    The minute-triggered function cannot provide instant polling, but it can
+    process queued messages without requiring an always-on paid VM.
     """
+    from aiogram import Dispatcher
+    from app.handlers.location import router as location_router
+    from app.handlers.menu import router as menu_router
+    from app.handlers.notifications import router as notifications_router
+    from app.handlers.settings import router as settings_router
+    from app.handlers.start import router as start_router
+
+    dispatcher = Dispatcher()
+    for router in (
+        start_router, menu_router, notifications_router,
+        settings_router, location_router,
+    ):
+        dispatcher.include_router(router)
+
+    processed = 0
+    offset: int | None = None
+    for _ in range(max_batches):
+        updates = await bot.get_updates(
+            offset=offset, limit=limit, timeout=0,
+            allowed_updates=("message", "callback_query", "edited_message"),
+        )
+        if not updates:
+            break
+        for update in updates:
+            await dispatcher.feed_update(bot, update)
+            processed += 1
+            offset = update.update_id + 1
+    return processed
+
+async def _timer_handler_async() -> dict:
+    """Poll queued Telegram updates and deliver due reminders in one free timer run."""
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
     if not settings.tg_proxy_key:
@@ -118,7 +149,6 @@ async def _timer_handler_async() -> dict:
             "TG_PROXY_KEY is required: reminder messages must use tg.pixelplus.ru"
         )
 
-    planned = await plan_upcoming_notifications()
     session = PixelplusTelegramSession(
         settings.tg_proxy_key.get_secret_value(),
         timeout=35,
@@ -129,14 +159,19 @@ async def _timer_handler_async() -> dict:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     try:
+        received = await poll_telegram_updates(bot)
+        planned = await plan_upcoming_notifications()
         delivered = await dispatch_due_jobs(bot, limit=25)
     finally:
         await bot.session.close()
 
-    logger.info("Reminder timer invocation planned=%s delivered=%s", planned, delivered)
+    logger.info(
+        "Timer invocation received=%s planned=%s delivered=%s",
+        received, planned, delivered,
+    )
     return {
         "statusCode": 200,
-        "body": f"planned={planned}; delivered={delivered}",
+        "body": f"received={received}; planned={planned}; delivered={delivered}",
     }
 
 
