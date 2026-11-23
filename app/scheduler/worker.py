@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
-from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
@@ -16,6 +15,7 @@ from app.database.repository import (
     claim_due_jobs, finish_reminder_job, set_user_inactive,
 )
 from app.scheduler.planner import plan_upcoming_notifications
+from app.telegram_proxy import PixelplusTelegramSession
 
 logger = logging.getLogger(__name__)
 
@@ -110,9 +110,14 @@ async def _timer_handler_async() -> dict:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
     planned = await plan_upcoming_notifications()
+    session = (
+        PixelplusTelegramSession(settings.tg_proxy_key.get_secret_value(), timeout=35)
+        if settings.tg_proxy_key
+        else None
+    )
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
-        session=AiohttpSession(proxy=settings.bot_api_proxy or None),
+        session=session,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     try:
