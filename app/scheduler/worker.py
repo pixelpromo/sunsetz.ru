@@ -105,7 +105,7 @@ async def dispatch_due_jobs(bot: Bot, *, limit: int = 25) -> int:
     return sent
 
 
-async def poll_telegram_updates(bot: Bot, *, limit: int = 100, max_batches: int = 5) -> int:
+async def poll_telegram_updates(bot: Bot, *, limit: int = 100) -> int:
     """Fetch pending updates through the Pixelplus gateway and dispatch them.
 
     The minute-triggered function cannot provide instant polling, but it can
@@ -127,7 +127,7 @@ async def poll_telegram_updates(bot: Bot, *, limit: int = 100, max_batches: int 
 
     processed = 0
     offset: int | None = None
-    for _ in range(max_batches):
+    while True:
         updates = await bot.get_updates(
             offset=offset, limit=limit, timeout=0,
             allowed_updates=("message", "callback_query", "edited_message"),
