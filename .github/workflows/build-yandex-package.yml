@@ -50,10 +50,28 @@ jobs:
           unzip -Z1 build/catchthesun-yandex-deploy.zip | grep -qx 'requirements.txt'
           test "$(stat -c%s build/catchthesun-yandex-deploy.zip)" -lt 4194304
 
+      - name: Build VM deployment bundle
+        run: |
+          mkdir -p build/vm
+          cp -R app build/vm/app
+          cp Dockerfile docker-compose.yml pyproject.toml README.md .env.example build/vm/
+          cd build/vm
+          zip -qr ../catchthesun-vm-deploy.zip .
+          cd ../..
+          unzip -t build/catchthesun-vm-deploy.zip
+
       - name: Upload deployable ZIP (inside the artifact)
         uses: actions/upload-artifact@v4
         with:
           name: catchthesun-yandex-deploy
           path: build/catchthesun-yandex-deploy.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload VM deployment bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: catchthesun-vm-deploy
+          path: build/catchthesun-vm-deploy.zip
           if-no-files-found: error
           retention-days: 7
