@@ -1,5 +1,4 @@
 from aiogram import F, Router
-from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app.database.repository import (
@@ -42,20 +41,14 @@ CITY_BUTTONS = {labels[0] for labels in CITY_LABELS.values()}
 
 @router.message(F.text.in_(CITY_BUTTONS))
 async def ask_city(message: Message) -> None:
-    await message.answer(
-        "Введи город командой /city название. Например: /city Tallinn."
-    )
+    await message.answer("Напиши название города. Например: Хоста или Tallinn.")
 
 
-@router.message(Command("city"))
+@router.message(F.text)
 async def search_city(message: Message) -> None:
-    if not message.from_user or not message.text:
+    if not message.from_user or not message.text or message.text.startswith("/"):
         return
-    parts = message.text.split(maxsplit=1)
-    if len(parts) < 2 or len(parts[1].strip()) < 2:
-        await message.answer("Укажи город: /city Tallinn")
-        return
-    term = parts[1].strip()
+    term = message.text.strip()
     if len(term) < 2:
         await message.answer("Введи хотя бы 2 символа.")
         return
